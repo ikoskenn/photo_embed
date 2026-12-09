@@ -1,0 +1,59 @@
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS only when started by hand (Actions tab > tests > Run workflow): its runners are often
+        # busy, and development happens on a Mac anyway
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch'
+                && '["ubuntu-latest", "windows-latest", "macos-latest"]'
+                || '["ubuntu-latest", "windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: "Install (PyTorch for the processor: no GPU on the runners)"
+        run: |
+          uv venv --python 3.12
+          uv pip install --torch-backend=cpu -e . pytest httpx
+      - name: "Tests (no models needed; Voikko is optional)"
+        run: uv run --no-sync pytest -q
+
+  installer:
+    # the one-line install as a new user runs it: uv, photo-embed, the background service, a page served
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      PHOTO_EMBED_NO_BROWSER: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: "install.sh"
+        if: runner.os != 'Windows'
+        run: PHOTO_EMBED_SOURCE="$GITHUB_WORKSPACE" sh install.sh
+      - name: "install.ps1"
+        if: runner.os == 'Windows'
+        shell: powershell   # Windows PowerShell 5.1, as most people have
+        run: |
+          $env:PHOTO_EMBED_SOURCE = $env:GITHUB_WORKSPACE
+          ./install.ps1
+      - name: "The web page answers"
+        shell: bash
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          photo-embed service status || true
+          if ! curl -fsS -o /dev/null http://127.0.0.1:8765/; then
+            echo "no background service here: starting the server by hand"
+            (photo-embed serve > serve.log 2>&1 &)
+            for i in $(seq 1 60); do curl -fs -o /dev/null http://127.0.0.1:8765/ && break; sleep 1; done
+          fi
+          curl -fsS http://127.0.0.1:8765/api/status

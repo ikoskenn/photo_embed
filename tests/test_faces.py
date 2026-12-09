@@ -1,0 +1,187 @@
+"""Finding faces: the background pass, storage by content hash, forgetting (with a fake model)."""
+import numpy as np
+from PIL import Image
+
+from photo_embed import faces
+from photo_embed.store import Store
+
+
+class FakeModel:
+    """One face in the top-left corner of every photo; counts calls."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def find(self, rgb):
+        self.calls += 1
+        emb = np.zeros(512, dtype=np.float32)
+        emb[self.calls % 512] = 1
+        return [((0.1, 0.1, 0.3, 0.4), 0.9, emb)]
+
+
+def library(tmp_path, n=3, copies=1):
+    photos = tmp_path / "photos"
+    photos.mkdir()
+    store = Store(tmp_path / "data" / "index.sqlite")
+    root = store.add_root("photos", str(photos))
+    store.set_root_status(root.id, "online")
+    for i in range(n):
+        for c in range(copies):  # copies: same content in another file
+            Image.new("RGB", (200, 150), (i * 40, 80, 120)).save(photos / f"p{i}_{c}.jpg")
+            img = store.upsert_image(root_id=root.id, rel_path=f"p{i}_{c}.jpg", size=1, mtime=0,
+                                     content_hash=f"h{i}")
+            store.put_embedding(img, "m", np.eye(4, dtype=np.float32)[0])
+    store.commit()
+    return store
+
+
+def test_scan_once_per_photo(tmp_path):
+    store = library(tmp_path, n=3, copies=2)
+    model = FakeModel()
+    assert faces.scan_faces(store, tmp_path / "data", model) == 3 and model.calls == 3   # copies scanned once
+    st = store.face_stats(faces.MODEL)
+    assert (st["faces"], st["scanned"], st["with_faces"], st["pending"]) == (3, 3, 3, 0)
+    assert faces.scan_faces(store, tmp_path / "data", model) == 0                        # nothing new
+    face_id = store.conn.execute("SELECT id FROM faces LIMIT 1").fetchone()[0]
+    assert faces.crop_path(tmp_path / "data", face_id).exists()
+    emb = np.frombuffer(store.conn.execute("SELECT embedding FROM faces WHERE id = ?", (face_id,)).fetchone()[0],
+                        dtype=np.float32)
+    assert emb.shape == (512,) and abs(np.linalg.norm(emb) - 1) < 1e-6
+
+
+def test_unreadable_photo_is_not_retried(tmp_path):
+    store = library(tmp_path, n=1)
+    (tmp_path / "photos" / "p0_0.jpg").write_bytes(b"not a jpeg")
+    assert faces.scan_faces(store, tmp_path / "data", FakeModel()) == 1
+    assert store.face_stats(faces.MODEL)["faces"] == 0 and store.face_stats(faces.MODEL)["pending"] == 0
+
+
+def test_enable_orphans_and_forget(tmp_path):
+    store = library(tmp_path, n=2)
+    assert not store.faces_enabled()
+    store.set_faces_enabled(True)
+    assert store.faces_enabled()
+    faces.scan_faces(store, tmp_path / "data", FakeModel())
+    store.conn.execute("DELETE FROM images WHERE content_hash = 'h0'")   # the photo left the library
+    orphans = store.orphan_face_ids()
+    assert len(orphans) == 1
+    faces.delete_crops(tmp_path / "data", store.delete_faces(orphans))
+    assert store.face_stats(faces.MODEL)["faces"] == 1
+    ids = store.delete_faces()                                           # forget everything
+    faces.delete_crops(tmp_path / "data", ids)
+    assert store.face_stats(faces.MODEL)["faces"] == 0 and not any((tmp_path / "data" / "faces").rglob("*.jpg"))
+
+
+# ---- people: grouping and naming ---------------------------------------------------------
+
+def person_vec(k, noise=0.0, seed=0):
+    """Faces of 'person k': near the k-th axis."""
+    rng = np.random.default_rng(seed)
+    v = np.zeros(512, dtype=np.float32)
+    v[k] = 1
+    v += rng.normal(0, noise, 512).astype(np.float32)
+    return v / np.linalg.norm(v)
+
+
+def library_with_faces(tmp_path, people=((0, 4), (1, 3), (2, 1))):
+    """Photos with one face each: `n` faces of each person `k`."""
+    store = library(tmp_path, n=sum(n for _, n in people))
+    h = 0
+    for k, n in people:
+        for j in range(n):
+            store.put_faces(f"h{h}", faces.MODEL, [((0.1, 0.1, 0.5, 0.5), 0.9, person_vec(k, 0.02, seed=h))])
+            h += 1
+    store.commit()
+    return store
+
+
+def test_grouping():
+    from photo_embed.people import group
+
+    emb = np.stack([person_vec(0, .02, 1), person_vec(1, .02, 2), person_vec(0, .02, 3), person_vec(0, .02, 4),
+                    person_vec(2, .02, 5)])
+    groups = group(emb)
+    assert sorted(groups[0].tolist()) == [0, 2, 3] and len(groups) == 3          # biggest first, others alone
+
+
+def test_naming_flow(tmp_path):
+    from photo_embed.people import Groups, Suggester
+
+    store = library_with_faces(tmp_path)
+    groups, small = Groups().get(store, min_px=0)
+    assert [len(g) for g in groups] == [4, 3, 1] and small == 0
+    first = groups[0].tolist()
+    anna = store.person_id("Anna")
+    store.label_faces(first[:3], "named", anna)                                 # one deselected
+    store.commit()
+    g = Groups()
+    left, _ = g.get(store, min_px=0)
+    assert [len(x) for x in left] == [3, 1, 1]
+    g.split_off([first[3]])                                                     # the deselected one leaves
+    assert [len(x) for x in g.get(store, min_px=0)[0]][-1] == 1
+    sugg = Suggester.load(store)
+    hit = sugg.best(store.face_embeddings([first[3]]), face_ids=[first[3]])
+    assert hit and hit[0] == anna                                               # it looks like Anna
+    assert sugg.best(store.face_embeddings(groups[1][:1])) is None              # someone else: no name
+    # taken away from Anna: remembered, so Anna isn't suggested for it again
+    store.label_faces([first[0]], None)
+    assert Suggester.load(store).best(store.face_embeddings([first[0]]), face_ids=[first[0]]) is None
+    assert store.person_id("anna", create=False) == anna                        # names ignore case
+    assert store.people()[0]["faces"] == 2 and store.face_counts()["named"] == 2
+
+
+def test_rename_merge_and_forget(tmp_path):
+    store = library_with_faces(tmp_path)
+    ids = store.face_vectors()[0].tolist()
+    a, b = store.person_id("Anna"), store.person_id("Anna K")
+    store.label_faces(ids[:2], "named", a)
+    store.label_faces(ids[2:3], "named", b)
+    store.label_faces(ids[7:8], "stranger")
+    assert store.rename_person(b, "Anna") == a                                  # merge
+    assert [p["name"] for p in store.people()] == ["Anna"] and store.people()[0]["faces"] == 3
+    assert store.rename_person(a, "Anna Virtanen") == a
+    store.delete_person(a)
+    assert store.face_counts() == dict(unnamed=7, named=0, stranger=1, notface=0)
+    try:
+        store.person_id("~stranger")
+        raise AssertionError("names starting with ~ are reserved")
+    except ValueError:
+        pass
+
+
+def test_notes_groups_and_name_splits(tmp_path):
+    store = Store(tmp_path / "index.sqlite")
+    pid = {n: store.person_id(n) for n in ("Eino K. (purjehdus)", "Aada L. (purjehdus)", "Heli H. (purjehuds)",
+                                           "Oskar (futis)", "Helmi (futis)", "Mikko (Venlan kaveri)",
+                                           "Helmi P.", "Helmi P. (koulu)", "Venla")}
+    splits = {x["name"]: x for x in store.name_splits()}
+    assert "Venla" not in splits and "Helmi P." not in splits
+    assert splits["Eino K. (purjehdus)"] | {} == dict(id=pid["Eino K. (purjehdus)"], name="Eino K. (purjehdus)",
+                                                    new_name="Eino K.", kind="group", value="purjehdus", conflict=False)
+    assert splits["Heli H. (purjehuds)"]["value"] == "purjehdus"        # a typo of a shared label: that group
+    assert splits["Oskar (futis)"]["kind"] == "group"
+    assert splits["Mikko (Venlan kaveri)"]["kind"] == "note" and splits["Mikko (Venlan kaveri)"]["value"] == "Venlan kaveri"
+    assert splits["Helmi P. (koulu)"]["conflict"] is True               # "Helmi P." is someone else
+
+    store.update_person(pid["Mikko (Venlan kaveri)"], note="from the yard")
+    try:   # all or nothing
+        store.split_names([dict(id=pid["Eino K. (purjehdus)"], name="Eino K.", group="purjehdus"),
+                           dict(id=pid["Helmi P. (koulu)"], name="Helmi P.", note="koulu")])
+        raise AssertionError("a taken name must be refused")
+    except ValueError:
+        pass
+    assert store.person(pid["Eino K. (purjehdus)"])["name"] == "Eino K. (purjehdus)"
+    items = [dict(id=x["id"], name=x["new_name"], **{x["kind"]: x["value"]}) for x in splits.values() if not x["conflict"]]
+    assert store.split_names(items) == 6
+    assert store.person(pid["Heli H. (purjehuds)"]) == dict(id=pid["Heli H. (purjehuds)"], name="Heli H.", note=None,
+                                                            groups=["purjehdus"])
+    assert store.person(pid["Mikko (Venlan kaveri)"])["note"] == "from the yard; Venlan kaveri"   # added to the old note
+    assert store.person_groups() == [("purjehdus", 3), ("futis", 2)]
+    assert [x["name"] for x in store.name_splits()] == ["Helmi P. (koulu)"]
+
+    store.update_person(pid["Venla"], groups=["Purjehdus", "family", "family ", ""], note="  ")
+    assert store.person(pid["Venla"])["groups"] == ["family", "purjehdus"]    # joins the existing group's spelling
+    assert store.person(pid["Venla"])["note"] is None
+    assert store.rename_person(pid["Eino K. (purjehdus)"], "Venla") == pid["Venla"]   # merge keeps groups
+    store.delete_person(pid["Venla"])
+    assert store.person_groups() == [("futis", 2), ("purjehdus", 2)]

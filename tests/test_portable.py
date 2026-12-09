@@ -1,0 +1,97 @@
+"""Running beyond macOS: choosing the OCR backend, RapidOCR's boxes, service files for Linux and Windows."""
+
+import sys
+import types
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from photo_embed import ocr, service
+
+
+def test_ocr_backend_choice(monkeypatch):
+    monkeypatch.setattr(ocr, "_has_vision", lambda: False)
+    monkeypatch.setattr(ocr, "_has_rapidocr", lambda: True)
+    monkeypatch.delenv("PHOTO_EMBED_OCR", raising=False)
+    assert ocr.backend() == "rapidocr" and ocr.engine() == "rapidocr-ppocrv6-small-v1"
+    monkeypatch.setattr(ocr, "_has_vision", lambda: True)
+    assert ocr.backend() == "vision" and ocr.engine() == ocr.ENGINE           # a Mac keeps Apple Vision
+    monkeypatch.setenv("PHOTO_EMBED_OCR", "rapidocr")
+    assert ocr.backend() == "rapidocr"
+    monkeypatch.setenv("PHOTO_EMBED_OCR", "off")
+    assert ocr.backend() is None and not ocr.available() and ocr.engine() is None
+    monkeypatch.setattr(ocr, "_has_rapidocr", lambda: False)
+    monkeypatch.setenv("PHOTO_EMBED_OCR", "rapidocr")
+    assert ocr.backend() is None                                               # asked for, not installed
+
+
+def test_rapidocr_boxes(monkeypatch):
+    class Out:
+        boxes = [[[20, 10], [120, 10], [120, 40], [20, 40]], [[0, 0], [5, 0], [5, 5], [0, 5]]]
+        txts = ("FIN 2716", "x")
+        scores = (0.9, 0.2)
+
+    fake = types.ModuleType("rapidocr")
+    fake.RapidOCR = lambda params=None: (lambda img: Out())
+    monkeypatch.setitem(sys.modules, "rapidocr", fake)
+    monkeypatch.setattr(ocr, "_RAPID", None)
+    monkeypatch.setattr(ocr, "backend", lambda: "rapidocr")
+    lines = ocr.recognize(Image.new("RGB", (200, 100)))
+    assert [ln.text for ln in lines] == ["FIN 2716"]                           # low scores left out
+    assert lines[0].box == pytest.approx((0.1, 0.6, 0.5, 0.3))                 # Vision's convention: origin bottom-left
+
+
+def test_service_files(tmp_path, monkeypatch):
+    data = tmp_path / "my data"
+    data.mkdir()
+    unit = service.systemd_unit(data, "127.0.0.1", 8765, 60)
+    assert service._quote_systemd(str(data)) in unit and "--service" in unit and "Restart=on-failure" in unit
+    assert "WantedBy=default.target" in unit and "PASSWORD" not in unit
+    xml = service.task_xml(data, "0.0.0.0", 8765, 60)
+    assert "<LogonTrigger>" in xml and "--service" in xml and "<ExecutionTimeLimit>PT0S" in xml
+
+    service._write_env(data, "s3cret")
+    assert service.read_env(data) == {"PHOTO_EMBED_PASSWORD": "s3cret"}
+    if sys.platform != "win32":
+        assert (data / "service.env").stat().st_mode & 0o077 == 0              # only the user can read it
+    service._write_env(data, None)
+    assert service.read_env(data) == {}
+
+
+def test_serve_as_service_reads_password(tmp_path, monkeypatch):
+    from photo_embed import cli
+
+    service._write_env(tmp_path, "pw")
+    seen = {}
+    monkeypatch.delenv("PHOTO_EMBED_PASSWORD", raising=False)
+    monkeypatch.setattr(cli, "open_store", lambda args: types.SimpleNamespace(close=lambda: None))
+    monkeypatch.setitem(sys.modules, "uvicorn", types.SimpleNamespace(run=lambda app, **kw: seen.update(kw)))
+    monkeypatch.setattr("photo_embed.server.create_app", lambda cfg: seen.update(password=cfg.password))
+    out, err = sys.stdout, sys.stderr
+    try:
+        cli.main(["serve", "--data", str(tmp_path), "--host", "0.0.0.0", "--service", "--no-indexer"])
+    finally:
+        log_file = sys.stdout
+        sys.stdout, sys.stderr = out, err
+        if log_file is not out:
+            log_file.close()
+    assert seen["password"] == "pw" and seen["host"] == "0.0.0.0"
+    assert "photo-embed server on" in (Path(tmp_path) / "logs" / "server.log").read_text()
+
+
+def test_default_data_dir(tmp_path, monkeypatch):
+    from photo_embed.cli import default_data_dir
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PHOTO_EMBED_HOME", raising=False)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    user = default_data_dir()                                          # an installed copy: the user's folder
+    assert user.name == "photo-embed" and user != Path("data")
+    (tmp_path / "data").mkdir()
+    assert default_data_dir() == user                                  # ./data without an index: not ours
+    (tmp_path / "data" / "index.sqlite").touch()
+    assert default_data_dir() == Path("data")                          # a source checkout keeps ./data
+    monkeypatch.setenv("PHOTO_EMBED_HOME", str(tmp_path / "home"))
+    assert default_data_dir() == tmp_path / "home"

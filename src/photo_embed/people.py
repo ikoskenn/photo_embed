@@ -1,0 +1,212 @@
+"""People: grouping similar unnamed faces so they can be named together, and suggesting names.
+
+Faces come from faces.py. Grouping is greedy, the same way as in the model
+comparison (scripts/faces_eval.py): the face with the most look-alikes and
+its look-alikes form a group, then the next one among the rest, and so on.
+A group is therefore "faces like this one", not a chain of faces each like
+the next, so one wrong face can't pull in a whole other person.
+
+The thresholds are for InsightFace (ArcFace) embeddings and come from the
+comparison on the user's own photos.
+"""
+
+from __future__ import annotations
+
+import re
+import threading
+import time
+from collections import defaultdict
+
+import numpy as np
+
+GROUP_SIM = 0.45      # cosine similarity for "looks like the same person" when grouping
+SUGGEST_SIM = 0.40    # group ↔ named person, for pre-filling the name
+MIN_PX = 40           # smaller faces (background people) are left out of groups unless asked for
+REGROUP_SECONDS = 60  # while faces are still being found, group again at most this often
+CHUNK = 512
+
+
+def plain_name(name: str) -> str:
+    """The name without the owner's note: "Eino K. (sailing)" -> "Eino K." (for descriptions, not for telling people apart)."""
+    return re.sub(r"\s*\([^)]*\)", "", name).strip() or name
+
+
+def group(emb: np.ndarray, threshold: float = GROUP_SIM) -> list[np.ndarray]:
+    """Group rows of `emb` (L2-normalised): lists of row indices, biggest group first, each ordered from
+    its most typical face to the least similar one (handy for deselecting the odd ones out)."""
+    n = len(emb)
+    if n == 0:
+        return []
+    neighbours: list[np.ndarray] = []
+    sims: list[np.ndarray] = []
+    for s in range(0, n, CHUNK):
+        block = emb[s:s + CHUNK] @ emb.T
+        for row in block:
+            idx = np.flatnonzero(row >= threshold)
+            neighbours.append(idx)
+            sims.append(row[idx])
+    counts = np.array([len(x) for x in neighbours])
+    taken = np.zeros(n, dtype=bool)
+    groups = []
+    for i in np.argsort(-counts, kind="stable"):
+        if taken[i]:
+            continue
+        idx, sim = neighbours[i], sims[i]
+        keep = ~taken[idx]
+        members = idx[keep][np.argsort(-sim[keep], kind="stable")]
+        taken[members] = True
+        groups.append(members)
+    groups.sort(key=len, reverse=True)
+    return groups
+
+
+class Suggester:
+    """Who an unnamed face or group most likely is, among the named people."""
+
+    def __init__(self, ids: np.ndarray, emb: np.ndarray, person_ids: np.ndarray, rejects: dict):
+        self.emb, self.person_ids, self.rejects = emb, person_ids, rejects
+        self.people = np.unique(person_ids)
+        self.ids = ids
+
+    @classmethod
+    def load(cls, store) -> Suggester:
+        ids, emb = store.face_vectors("status = 'named'")
+        owner = dict(store.conn.execute("SELECT id, person_id FROM faces WHERE status = 'named'").fetchall())
+        rejects = defaultdict(set)
+        for fid, pid in store.conn.execute("SELECT face_id, person_id FROM face_rejects"):
+            rejects[fid].add(pid)
+        return cls(ids, emb, np.array([owner[int(i)] for i in ids], dtype=np.int64), rejects)
+
+    def best(self, emb: np.ndarray, face_ids=(), top: int = 3) -> tuple[int, float] | None:
+        """(person id, similarity) for faces `emb` (one group), or None if nobody is close enough."""
+        if not len(self.emb) or not len(emb):
+            return None
+        center = emb[: min(len(emb), 20)].mean(axis=0)
+        center /= np.linalg.norm(center) or 1.0
+        sims = self.emb @ center
+        refused = set().union(*(self.rejects.get(int(f), set()) for f in face_ids)) if len(face_ids) else set()
+        best = None
+        for pid in self.people:
+            if int(pid) in refused:
+                continue
+            s = np.sort(sims[self.person_ids == pid])[-top:].mean()
+            if best is None or s > best[1]:
+                best = (int(pid), float(s))
+        return best if best and best[1] >= SUGGEST_SIM else None
+
+
+class Groups:
+    """Groups of unnamed faces, kept between requests. Naming only removes faces from them; they are
+    formed again when new faces have been found (at most every REGROUP_SECONDS) or named faces become
+    unnamed again."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._key = None
+        self._groups: list[np.ndarray] = []   # face ids
+        self._ids: set[int] = set()
+        self._at = 0.0
+        self._small = 0
+
+    def get(self, store, min_px: int = MIN_PX, force: bool = False) -> tuple[list[np.ndarray], int]:
+        """(groups of still unnamed face ids, number of small faces left out)."""
+        with self._lock:
+            unnamed = {r[0] for r in store.conn.execute("SELECT id FROM faces WHERE status IS NULL")}
+            new = unnamed - self._ids
+            stale = (self._key != min_px or force
+                     or (new and (min(new) <= max(self._ids, default=0)          # unnamed again
+                                  or time.time() - self._at > REGROUP_SECONDS)))  # newly found
+            if stale:
+                self._regroup(store, min_px)
+            still = np.fromiter(unnamed, dtype=np.int64, count=len(unnamed))
+            groups = [g[np.isin(g, still)] for g in self._groups]
+            return [g for g in groups if len(g)], self._small
+
+    def split_off(self, face_ids) -> None:
+        """These faces don't belong to the group they were in (deselected when naming it): each becomes a
+        group of its own, at the end, until faces are grouped again."""
+        out = np.array([int(i) for i in face_ids], dtype=np.int64)
+        with self._lock:
+            groups = [g[~np.isin(g, out)] for g in self._groups]
+            self._groups = [g for g in groups if len(g)] + [np.array([i]) for i in out if int(i) in self._ids]
+
+    def _regroup(self, store, min_px: int) -> None:
+        ids, emb = store.face_vectors("status IS NULL")
+        px = store.face_px(ids)
+        keep = np.array([px.get(int(i), 0) >= min_px for i in ids], dtype=bool) if len(ids) else np.zeros(0, bool)
+        self._small = int((~keep).sum())
+        self._groups = [ids[keep][g] for g in group(emb[keep])]
+        self._ids = {int(i) for i in ids}
+        self._key, self._at = min_px, time.time()
+
+
+# ---- "probably": unnamed faces that very closely match someone named ------------------------
+
+PROBABLY_SIM = 0.50   # measured on the user's faces: 98% of named faces found, 1 of 400 strangers named
+PROBABLY_REFRESH = 120  # while faces are still being found, recompute at most this often
+REVIEW_SIM = 0.45     # suggestions to confirm (People page, photo view): 3 of 400 strangers got a name here
+
+_probable_lock = threading.Lock()
+_probable_cache: dict = {}   # db path -> (labels version, top face id, time, result)
+
+
+class Probable:
+    """Who each unnamed face most likely is. `by_face`: every face close enough to review (REVIEW_SIM);
+    `by_hash` / `by_person`: only the "probably them" ones (PROBABLY_SIM), for search."""
+
+    def __init__(self, by_face: dict[int, tuple[int, float, str]]):
+        self.by_face = by_face                      # face id -> (person id, similarity, content hash)
+        self.by_hash: dict[str, dict[int, float]] = {}
+        self.by_person: dict[int, set[str]] = defaultdict(set)
+        for pid, sim, h in by_face.values():
+            if sim >= PROBABLY_SIM:
+                self.by_hash.setdefault(h, {})
+                self.by_hash[h][pid] = max(self.by_hash[h].get(pid, 0.0), sim)
+                self.by_person[pid].add(h)
+
+    def for_person(self, person_id: int) -> list[tuple[int, float]]:
+        """(face id, similarity) suggested for this person, most similar first."""
+        return sorted(((f, sim) for f, (p, sim, _) in self.by_face.items() if p == person_id), key=lambda x: -x[1])
+
+
+def compute_probable(store, threshold: float = None, top: int = 3, chunk: int = 2048) -> Probable:
+    threshold = REVIEW_SIM if threshold is None else threshold
+    sugg = Suggester.load(store)
+    if not len(sugg.emb):
+        return Probable({})
+    ids, emb = store.face_vectors("status IS NULL")
+    hashes = dict(store.conn.execute("SELECT id, content_hash FROM faces WHERE status IS NULL").fetchall())
+    columns = {int(p): np.flatnonzero(sugg.person_ids == p) for p in sugg.people}
+    refused = defaultdict(list)                      # person -> faces the user said aren't them
+    for fid, pids in sugg.rejects.items():
+        for pid in pids:
+            refused[pid].append(fid)
+    by_face: dict[int, tuple[int, float, str]] = {}
+    for s in range(0, len(ids), chunk):
+        part = ids[s:s + chunk]
+        sims = emb[s:s + chunk] @ sugg.emb.T
+        best = np.full(len(sims), -1.0)
+        who = np.full(len(sims), -1)
+        for pid, cols in columns.items():
+            k = min(top, len(cols))
+            score = -np.partition(-sims[:, cols], k - 1, axis=1)[:, :k].mean(axis=1)
+            if refused.get(pid):
+                score[np.isin(part, refused[pid])] = -1.0   # then the next most similar person counts
+            better = score > best
+            best[better], who[better] = score[better], pid
+        for row in np.flatnonzero(best >= threshold):
+            fid = int(part[row])
+            by_face[fid] = (int(who[row]), round(float(best[row]), 3), hashes[fid])
+    return Probable(by_face)
+
+
+def probable(store) -> Probable:
+    """compute_probable(), cached: again after any naming, and every PROBABLY_REFRESH s while new faces come."""
+    top, labels = store.faces_version().split(":")
+    with _probable_lock:
+        hit = _probable_cache.get(str(store.db_path))
+        if hit and hit[0] == labels and (hit[1] == top or time.time() - hit[2] < PROBABLY_REFRESH):
+            return hit[3]
+        result = compute_probable(store)
+        _probable_cache[str(store.db_path)] = (labels, top, time.time(), result)
+        return result

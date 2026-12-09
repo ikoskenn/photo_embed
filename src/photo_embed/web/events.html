@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Events · photo-embed</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --panel: #ffffff; --text: #1d1d1b; --muted: #6b6b66; --line: #e2e1dc;
+    --accent: #1f5fbf; --accent-soft: #e6eefb; --ok: #2e7d32; --bad: #c62828; --warn: #b26a00;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161615; --panel: #20201e; --text: #ececea; --muted: #9a9a94; --line: #34342f;
+            --accent: #7aa7ff; --accent-soft: #1f2a3d; --ok: #66bb6a; --bad: #ef5350; --warn: #ffb74d; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  header { position: sticky; top: 0; z-index: 5; display: flex; gap: 10px; align-items: center; padding: 12px 20px;
+           background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 16px; font-weight: 650; margin: 0 8px 0 0; }
+  header a { color: var(--accent); text-decoration: none; }
+  header label { color: var(--muted); font-size: 13px; display: inline-flex; gap: 4px; align-items: center; }
+  .counts { color: var(--muted); margin-left: auto; font-size: 13px; }
+  main { padding: 8px 20px 60px; max-width: 1400px; margin: 0 auto; }
+  select, button, input[type=text] { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px;
+                   background: var(--panel); color: var(--text); }
+  button { cursor: pointer; }
+  .k { color: var(--muted); font-size: 12px; }
+  h2 { font-size: 20px; margin: 26px 0 10px; display: flex; gap: 10px; align-items: baseline; scroll-margin-top: 70px; }
+  h2 small { font-size: 13px; color: var(--muted); font-weight: 400; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; position: relative; }
+  .card:hover { border-color: var(--accent); }
+  .card.hidden { opacity: .5; }
+  .mosaic { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; aspect-ratio: 1.5; background: var(--line); cursor: pointer; }
+  .mosaic img { width: 100%; height: 100%; object-fit: cover; display: block; min-height: 0; }
+  .mosaic.n1 { grid-template-columns: 1fr; } .mosaic.n1 img { grid-row: span 2; }
+  .mosaic.n3 img:first-child { grid-row: span 2; }
+  .body { padding: 8px 10px 10px; }
+  .title { display: block; font-weight: 600; color: inherit; text-decoration: none; overflow: hidden;
+           text-overflow: ellipsis; white-space: nowrap; }
+  .title:hover { text-decoration: underline; }
+  .title .auto { font-weight: 400; color: var(--muted); font-size: 12px; }
+  .meta { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .who { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .acts { position: absolute; top: 6px; right: 6px; display: none; gap: 4px; }
+  .card:hover .acts, .card:focus-within .acts { display: flex; }
+  .acts button { padding: 2px 8px; font-size: 12px; background: rgba(0,0,0,.6); color: #fff; border-color: transparent; }
+  .trip { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(260px, 420px) 1fr; }
+  .trip .mosaic { grid-template-columns: repeat(3, 1fr); grid-auto-rows: 1fr; aspect-ratio: auto; height: 220px; }
+  .trip .mosaic.n1 { grid-template-columns: 1fr; } .trip .mosaic.n2 { grid-template-columns: 1fr 1fr; }
+  .trip .mosaic.n4 { grid-template-columns: 1fr 1fr; } .trip .mosaic img { grid-row: auto !important; }
+  .trip .body { padding: 12px 14px; }
+  .trip .title { font-size: 17px; white-space: normal; }
+  .days { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .days button { font-size: 12px; padding: 3px 9px; border-radius: 999px; background: var(--bg); }
+  .days button small { color: var(--muted); margin-left: 3px; }
+  .themes { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+  .themes span { font-size: 11px; padding: 0 7px; border-radius: 999px; background: var(--accent-soft); color: var(--text); }
+  .desc { font-size: 13px; margin: 8px 0 0; max-width: 70ch; }
+  .edit { display: flex; gap: 6px; margin: 4px 0; } .edit input { flex: 1; min-width: 0; }
+  .empty { color: var(--muted); padding: 40px 0; text-align: center; }
+  .intro { color: var(--muted); font-size: 13px; margin: 12px 0 0; }
+  @media (max-width: 700px) { .trip { grid-template-columns: 1fr; } .trip .mosaic { min-height: 160px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Events</h1>
+  <a href="/">← Search</a>
+  <select id="year" title="Go to a year"></select>
+  <label><input type="checkbox" id="tripsOnly"> trips only</label>
+  <label title="Events with fewer than 3 photos"><input type="checkbox" id="small"> small events</label>
+  <label><input type="checkbox" id="hidden"> hidden</label>
+  <label title="Events that are mostly photos of documents, screenshots, receipts or screens"><input type="checkbox" id="docs"> documents &amp; screenshots</label>
+  <span class="counts" id="counts"></span>
+</header>
+<main id="main"><div class="empty">Loading…</div></main>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+let data = null, editing = null;
+const opts = JSON.parse(localStorage.getItem("eventsOpts") || "{}");
+for (const k of ["tripsOnly", "small", "hidden", "docs"]) {
+  $("#" + k).checked = !!opts[k];
+  $("#" + k).onchange = () => { opts[k] = $("#" + k).checked; localStorage.setItem("eventsOpts", JSON.stringify(opts)); render(); };
+}
+async function api(url, o = {}) {
+  o.headers = { "X-Photo-Embed": "1", "Content-Type": "application/json", ...(o.headers || {}) };
+  const r = await fetch(url, o);
+  if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m; } catch {} throw new Error(m); }
+  return r.json();
+}
+function d(s) { return new Date(s.replace(" ", "T")); }
+function dateText(a, b) {
+  const x = d(a), y = d(b);
+  if (x.toDateString() === y.toDateString()) return `${DAYS[x.getDay()]} ${x.getDate()} ${MONTHS[x.getMonth()]} ${x.getFullYear()}`;
+  if (x.getFullYear() === y.getFullYear() && x.getMonth() === y.getMonth())
+    return `${x.getDate()}–${y.getDate()} ${MONTHS[x.getMonth()]} ${x.getFullYear()}`;
+  return `${x.getDate()} ${MONTHS[x.getMonth()]} – ${y.getDate()} ${MONTHS[y.getMonth()]} ${y.getFullYear()}`;
+}
+function timeText(a, b) {
+  const t = s => s.slice(11, 16);
+  return d(a).toDateString() === d(b).toDateString() ? (t(a) === t(b) ? t(a) : `${t(a)}–${t(b)}`) : "";
+}
+const open = id => `/#r=${encodeURIComponent(JSON.stringify({ events: [id] }))}`;
+function mosaic(u, n = 4) {
+  const c = u.covers.slice(0, n);
+  return `<a class="mosaic n${c.length}" href="${open(u.id)}" title="Show the photos">${
+    c.map(id => `<img loading="lazy" src="/thumbs/${id}" alt="">`).join("")}</a>`;
+}
+function titleHtml(u) {
+  if (editing === u.id) return `<div class="edit"><input type="text" id="editInput" value="${esc(u.title || "")}"
+      placeholder="${esc(u.title_from === "user" ? "" : (u.title || dateText(u.start, u.end)))}"><button id="editSave">Save</button></div>
+      <div class="k">Empty: back to the automatic name</div>`;
+  const auto = u.title_from && u.title_from !== "user" ? ` <span class="auto">(${u.title_from === "folder" ? "folder" : "place"})</span>` : "";
+  return `<a class="title" href="${open(u.id)}" title="Show the photos (✎ to rename)">${esc(u.title || dateText(u.start, u.end))}${auto}</a>`;
+}
+function people(u) {
+  return u.people.length ? `<div class="who">👤 ${u.people.slice(0, 5).map(p =>
+    personNotes[p.id] ? `<span title="${esc(personNotes[p.id])}">${esc(p.name)}</span>` : esc(p.name)).join(", ")}${
+    u.people.length > 5 ? ` +${u.people.length - 5}` : ""}</div>` : "";
+}
+function themesHtml(u) {
+  return (u.themes || []).length ? `<div class="themes">${u.themes.map(t => `<span>${esc(t.label)}</span>`).join("")}</div>` : "";
+}
+function places(u) { return u.places.map(([t]) => esc(t.split(",")[0])).join(", "); }
+function eventCard(e) {
+  const time = timeText(e.start, e.end);
+  return `<div class="card${e.hidden ? " hidden" : ""}" data-id="${e.id}" title="${esc(e.description || "")}">${mosaic(e)}
+    <div class="acts"><button data-act="rename" title="Rename">✎</button>
+      <button data-act="hide">${e.hidden ? "Unhide" : "Hide"}</button>
+      <button data-act="join-left" title="Join with the event to the left (the later one)">← Join</button>
+      <button data-act="join-right" title="Join with the event to the right (the earlier one)">Join →</button></div>
+    <div class="body">${titleHtml(e)}
+      <div class="meta">${e.title ? esc(dateText(e.start, e.end)) + " · " : ""}${time ? time + " · " : ""}${e.n} photo${e.n === 1 ? "" : "s"}${
+        e.places.length ? " · 📍 " + places(e) : ""}</div>${people(e)}${themesHtml(e)}</div></div>`;
+}
+function tripCard(t, evs) {
+  return `<div class="card trip${t.hidden ? " hidden" : ""}" data-id="${t.id}">${mosaic(t, 6)}
+    <div class="acts"><button data-act="rename" title="Rename">✎</button>
+      <button data-act="hide">${t.hidden ? "Unhide" : "Hide"}</button></div>
+    <div class="body">${titleHtml(t)}
+      <div class="meta">🧳 Trip · ${esc(dateText(t.start, t.end))} · ${t.n} photos${t.places.length ? " · 📍 " + places(t) : ""}</div>
+      ${people(t)}${themesHtml(t)}
+      ${t.description ? `<p class="desc">${esc(t.description)}</p>` : ""}
+      <div class="days">${evs.map(e => `<button data-open="${e.id}" title="${esc(e.title || "")} ${esc(timeText(e.start, e.end))}">${
+        esc(dateText(e.start, e.start).replace(/ \d{4}$/, ""))}${e.title_from === "user" ? " · " + esc(e.title) : ""}<small>${e.n}</small></button>`).join("")}</div>
+    </div></div>`;
+}
+function render() {
+  if (!data) return;
+  const showSmall = opts.small, showHidden = opts.hidden, tripsOnly = opts.tripsOnly;
+  const trips = Object.fromEntries(data.trips.map(t => [t.id, t]));
+  // newest first: a trip stands where its first event is
+  const units = [];
+  const seen = new Set();
+  for (const e of data.events) {
+    if (e.trip) {
+      if (seen.has(e.trip)) continue;
+      seen.add(e.trip);
+      const t = trips[e.trip];
+      if (t.hidden && !showHidden) continue;
+      units.push({ kind: "trip", u: t, evs: data.events.filter(x => x.trip === t.id && (showHidden || !x.hidden)) });
+    } else {
+      if (tripsOnly || (e.small && !showSmall) || (e.hidden && !showHidden) || (e.documents && !opts.docs)) continue;
+      units.push({ kind: "event", u: e });
+    }
+  }
+  units.reverse();
+  const years = {};
+  for (const x of units) (years[x.u.start.slice(0, 4)] ||= []).push(x);
+  const ys = Object.keys(years).sort().reverse();
+  $("#counts").textContent = `${data.trips.length} trips · ${data.events.filter(e => !e.small).length} events${
+    data.themes_ready ? "" : " · themes appear when the model has loaded (reload)"}`;
+  $("#year").innerHTML = `<option value="">Year…</option>` + ys.map(y => `<option>${y}</option>`).join("");
+  $("#main").innerHTML = (units.length ? "" : `<div class="empty">No events yet: they're made from photos with a camera time.</div>`) +
+    `<p class="intro">Photos taken close together in time (and place) form an event; days away from home form a trip.
+     WhatsApp images and other photos dated only by their file name aren't included. Click the photos or the name to see them; hover for
+     renaming, hiding and joining. To split an event, open it and use “Start a new event here” in the photo view.</p>` +
+    ys.map(y => `<h2 id="y${y}">${y} <small>${years[y].filter(x => x.kind === "trip").length} trips · ${
+      years[y].filter(x => x.kind === "event").length} events</small></h2>
+      <div class="grid">${years[y].map(x => x.kind === "trip" ? tripCard(x.u, x.evs) : eventCard(x.u)).join("")}</div>`).join("");
+  if (editing && $("#editInput")) { $("#editInput").focus(); $("#editInput").select(); }
+}
+$("#year").onchange = e => { if (e.target.value) document.getElementById("y" + e.target.value).scrollIntoView(); e.target.value = ""; };
+const find = id => data.events.find(e => e.id === id) || data.trips.find(t => t.id === id);
+async function save(id, patch) {
+  const u = find(id);
+  try {
+    await api(`/api/events/${id}`, { method: "PATCH", body: JSON.stringify({ title: u.title_from === "user" ? u.title : null,
+                                                                            hidden: u.hidden, ...patch }) });
+  } catch (err) { alert(err.message); }
+  editing = null;
+  await load();
+}
+$("#main").addEventListener("click", async ev => {
+  const card = ev.target.closest(".card");
+  const openBtn = ev.target.closest("[data-open]");
+  if (openBtn) { location.href = open(openBtn.dataset.open); return; }
+  if (ev.target.id === "editSave") { save(editing, { title: $("#editInput").value }); return; }
+  const act = ev.target.closest("[data-act]");
+  if (!act || !card) return;
+  const id = card.dataset.id, u = find(id);
+  if (act.dataset.act === "rename") { editing = id; render(); }
+  else if (act.dataset.act === "hide") save(id, { hidden: !u.hidden });
+  else if (act.dataset.act.startsWith("join")) {
+    // the neighbouring card in reading order (newest first): left = later, right = earlier
+    const cards = [...document.querySelectorAll(".grid > .card")];
+    const k = cards.indexOf(card);
+    const other = cards[k + (act.dataset.act === "join-left" ? -1 : 1)];
+    if (!other || other.classList.contains("trip")) {
+      alert(other ? "Trips can't be joined with events; open the trip to see its days." : "No event on that side.");
+      return;
+    }
+    const between = data.events.filter(e => {
+      const [x, y] = [find(id).start, find(other.dataset.id).start].sort();
+      return e.start > x && e.start < y;
+    }).length;
+    if (between && !confirm(`${between} event(s) not shown here (small or hidden) are between these two; join them all?`)) return;
+    try { await api(`/api/events/${id}/join/${other.dataset.id}`, { method: "POST" }); } catch (err) { alert(err.message); }
+    await load();
+  }
+});
+$("#main").addEventListener("keydown", ev => {
+  if (ev.target.id !== "editInput") return;
+  if (ev.key === "Enter") save(editing, { title: ev.target.value });
+  if (ev.key === "Escape") { editing = null; render(); }
+});
+let personNotes = {};   // person id -> the owner's note (shown on hover)
+async function load() {
+  const y = window.scrollY;
+  const [ev, ppl] = await Promise.all([api("/api/events"), api("/api/people").catch(() => ({ people: [] }))]);
+  data = ev;
+  personNotes = Object.fromEntries(ppl.people.filter(p => p.note).map(p => [p.id, p.note]));
+  render();
+  window.scrollTo(0, y);
+}
+load().catch(e => { $("#main").innerHTML = `<div class="empty">Error: ${esc(e.message)}</div>`; });
+</script>
+</body>
+</html>

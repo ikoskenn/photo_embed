@@ -1,0 +1,1 @@
+"""Semantic photo search prototype."""

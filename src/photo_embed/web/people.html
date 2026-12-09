@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>People · photo-embed</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --panel: #ffffff; --text: #1d1d1b; --muted: #6b6b66; --line: #e2e1dc;
+    --accent: #1f5fbf; --accent-soft: #e6eefb; --ok: #2e7d32; --bad: #c62828; --warn: #b26a00;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161615; --panel: #20201e; --text: #ececea; --muted: #9a9a94; --line: #34342f;
+            --accent: #7aa7ff; --accent-soft: #1f2a3d; --ok: #66bb6a; --bad: #ef5350; --warn: #ffb74d; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  header { position: sticky; top: 0; z-index: 5; display: flex; gap: 10px; align-items: center; padding: 12px 20px;
+           background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 16px; font-weight: 650; margin: 0 8px 0 0; }
+  header a { color: var(--accent); text-decoration: none; }
+  .tabs button.on { background: var(--accent-soft); border-color: var(--accent); }
+  .counts { color: var(--muted); margin-left: auto; font-size: 13px; }
+  main { padding: 16px 20px 60px; max-width: 1400px; margin: 0 auto; }
+  select, button, input[type=text] { font: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px;
+                   background: var(--panel); color: var(--text); }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger { color: var(--bad); }
+  button:disabled { opacity: .5; cursor: default; }
+  input[type=text] { min-width: 220px; }
+  .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 10px 0 14px; }
+  .sub { color: var(--muted); font-size: 13px; }
+  .k { color: var(--muted); font-size: 12px; }
+  .faces { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; }
+  .face { position: relative; border-radius: 8px; overflow: hidden; background: var(--panel); border: 3px solid transparent;
+          cursor: pointer; user-select: none; }
+  .face img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+  .face.sel { border-color: var(--accent); }
+  .face:not(.sel) img { opacity: .45; }
+  .face .meta { font-size: 11px; color: var(--muted); padding: 2px 5px; display: flex; justify-content: space-between; gap: 4px; }
+  .face .who { font-size: 11px; padding: 0 5px 3px; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .face .zoom { position: absolute; top: 4px; right: 4px; border: 0; padding: 2px 5px; font-size: 12px; border-radius: 6px;
+                background: rgba(0,0,0,.55); color: #fff; }
+  .people { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+  .person { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; cursor: pointer; }
+  .person img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; background: var(--line); }
+  .person .n { padding: 6px 8px 0; font-weight: 600; }
+  .person .c { padding: 0 8px 8px; font-size: 12px; color: var(--muted); }
+  .person .note { padding: 0 8px; font-size: 12px; color: var(--muted); font-style: italic;
+                  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .gchips { display: flex; gap: 4px; flex-wrap: wrap; padding: 2px 8px 0; }
+  .gchip { font-size: 11px; padding: 0 7px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); }
+  .filter { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 0 0 12px; }
+  .filter button { padding: 3px 10px; border-radius: 14px; font-size: 13px; }
+  .filter button.on { background: var(--accent-soft); border-color: var(--accent); }
+  .about { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; align-items: center; max-width: 640px; margin: 4px 0 12px; }
+  .about input { width: 100%; }
+  table.splits { border-collapse: collapse; margin: 8px 0 14px; }
+  table.splits td, table.splits th { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+  table.splits th { font-weight: 600; font-size: 12px; color: var(--muted); }
+  table.splits tr.off td:not(:first-child) { opacity: .45; }
+  table.splits input[type=text] { min-width: 0; width: 170px; padding: 4px 7px; }
+  table.splits select { padding: 4px 6px; }
+  .empty { color: var(--muted); padding: 40px 0; text-align: center; }
+  .warnbox { border: 1px solid var(--warn); color: var(--warn); border-radius: 8px; padding: 8px 12px; margin: 10px 0; }
+  #photo { position: fixed; inset: 0; z-index: 20; background: rgba(0,0,0,.85); display: none; align-items: center; justify-content: center; }
+  #photo.open { display: flex; }
+  #photo .wrap { position: relative; max-width: 94vw; max-height: 92vh; }
+  #photo img { max-width: 94vw; max-height: 92vh; display: block; }
+  #photo .box { position: absolute; border: 3px solid #ffd54f; border-radius: 4px; box-shadow: 0 0 0 2000px rgba(0,0,0,.25); }
+  #photo .cap { position: absolute; left: 0; right: 0; bottom: -28px; color: #ddd; text-align: center; font-size: 13px; }
+  kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>People</h1>
+  <a href="/">← Search</a>
+  <span class="tabs"><button id="tabName">Name faces</button> <button id="tabSugg">Suggestions</button>
+    <button id="tabPeople">People</button></span>
+  <span class="counts" id="counts"></span>
+</header>
+<main id="main"></main>
+<div id="photo" role="dialog" aria-modal="true"><div class="wrap"><img id="photoImg" alt=""><div class="box" id="photoBox"></div>
+  <div class="cap" id="photoCap"></div></div></div>
+<datalist id="names"></datalist>
+<datalist id="groupNames"></datalist>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const BATCH_MAX = 3;  // groups this small are shown many at a time
+const st = { tab: "name", offset: 0, small: false, people: [], counts: {}, group: null, batch: false, person: null, faces: [],
+             groups: [], splits: 0, filter: null };
+
+async function api(url, opts = {}) {
+  opts.headers = { "X-Photo-Embed": "1", ...(opts.headers || {}) };
+  if (opts.json !== undefined) { opts.body = JSON.stringify(opts.json); opts.headers["Content-Type"] = "application/json"; }
+  const r = await fetch(url, opts);
+  if (!r.ok) { let m = r.statusText; try { m = (await r.json()).detail || m; } catch {} throw new Error(m); }
+  return r.json();
+}
+const post = (url, json, method = "POST") => api(url, { method, json });
+
+function month(taken) {
+  if (!taken) return "";
+  const [y, m] = taken.split("-");
+  return `${["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][+m - 1] || ""} ${y}`;
+}
+function countsText(c) {
+  return `${c.named} named · ${c.unnamed} not yet · ${c.stranger} strangers` + (c.notface ? ` · ${c.notface} not faces` : "");
+}
+function faceHtml(f, sel, who, sim) {
+  return `<div class="face${sel ? " sel" : ""}" data-id="${f.id}">
+    <img src="/faces/crop/${f.id}" loading="lazy" alt="">
+    <button class="zoom" data-zoom="${f.id}" title="Show the photo">🔍</button>
+    <div class="meta"><span>${esc(month(f.taken))}</span><span>${sim != null ? `<span title="similarity">${sim.toFixed(2)}</span>`
+      : f.px ? f.px + " px" : ""}</span></div>
+    ${who ? `<div class="who" title="${esc(who)}">${esc(who)}?</div>` : ""}</div>`;
+}
+function wireFaces(root, faces) {
+  const byId = Object.fromEntries(faces.map(f => [f.id, f]));
+  root.querySelectorAll(".face").forEach(el => el.onclick = e => {
+    const z = e.target.closest("[data-zoom]");
+    if (z) { e.stopPropagation(); showPhoto(byId[z.dataset.zoom]); return; }
+    el.classList.toggle("sel");
+    updateSelCount();
+  });
+}
+const selected = () => [...document.querySelectorAll(".face.sel")].map(el => +el.dataset.id);
+function updateSelCount() { const c = $("#selCount"); if (c) c.textContent = `${selected().length} selected`; }
+
+function showPhoto(f) {
+  if (!f || !f.image_id) return;
+  const img = $("#photoImg");
+  img.onload = () => {
+    const [x, y, w, h] = f.box;
+    Object.assign($("#photoBox").style, { left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%` });
+  };
+  img.src = `/preview/${f.image_id}`;
+  $("#photoCap").textContent = month(f.taken);
+  $("#photo").classList.add("open");
+}
+$("#photo").onclick = () => $("#photo").classList.remove("open");
+
+async function loadPeople() {
+  const d = await api("/api/people");
+  st.people = d.people; st.counts = d.counts; st.groups = d.groups || []; st.splits = d.splits || 0;
+  $("#names").innerHTML = d.people.map(p => `<option value="${esc(p.name)}">`).join("");
+  $("#groupNames").innerHTML = st.groups.map(g => `<option value="${esc(g.name)}">`).join("");
+  $("#counts").textContent = countsText(d.counts);
+  if (!d.enabled && !d.counts.named && !d.counts.unnamed)
+    $("#main").innerHTML = `<div class="warnbox">Finding faces is off. Turn it on in the status panel of the search page
+      (on the computer running photo-embed).</div>`;
+  return d;
+}
+
+// ---- naming groups --------------------------------------------------------------------
+
+async function showNaming(opts = {}) {
+  st.tab = "name"; st.person = null; tabs();
+  const d = await api(`/api/people/groups?offset=${st.offset}&limit=1&small=${st.small}${opts.regroup ? "&regroup=true" : ""}`);
+  $("#counts").textContent = countsText(d.counts);
+  if (!d.groups.length) {
+    if (st.offset > 0 && d.total) { st.offset = 0; return showNaming(); }
+    $("#main").innerHTML = `<div class="empty">No unnamed faces left${d.small && !st.small ?
+      ` (except ${d.small} small ones: <a href="#" id="showSmall">show them</a>)` : ""}.</div>`;
+    if ($("#showSmall")) $("#showSmall").onclick = e => { e.preventDefault(); st.small = true; showNaming(); };
+    return;
+  }
+  st.batch = d.groups[0].size <= BATCH_MAX;
+  if (st.batch) {  // small groups and single faces: many on one page, nothing selected
+    const b = await api(`/api/people/groups?offset=${st.offset}&limit=60&small=${st.small}`);
+    const page = [];
+    let n = 0;
+    for (const g of b.groups) { if (g.size > BATCH_MAX || n + g.faces.length > 60) break; page.push(g); n += g.faces.length; }
+    st.batchGroups = page.length;
+    return renderNaming(b, page);
+  }
+  renderNaming(d, d.groups);
+}
+
+function renderNaming(d, groups) {
+  const faces = groups.flatMap(g => g.faces.map(f => ({ ...f, who: st.batch && g.suggest ? g.suggest.name : null })));
+  st.faces = faces;
+  const g = groups[0];
+  const suggest = !st.batch && g.suggest ? g.suggest.name : "";
+  const more = !st.batch && g.size > g.faces.length ? ` (showing ${g.faces.length}; the rest come next)` : "";
+  $("#main").innerHTML = `
+    <div class="bar">
+      <b>${st.batch ? `${faces.length} faces in small groups (similar faces next to each other)` : `Group of ${g.size} similar faces${more}`}</b>
+      <span class="sub">group ${st.offset + 1} of ${d.total}</span>
+      <label class="sub" style="margin-left:auto"><input type="checkbox" id="small" ${st.small ? "checked" : ""}>
+        include small faces${d.small && !st.small ? ` (${d.small} left out)` : ""}</label>
+      <button id="regroup" title="Group the unnamed faces again (new faces are added automatically every minute)">Regroup</button>
+    </div>
+    <div class="sub" style="margin-bottom:8px">${st.batch
+      ? "Click the faces of one person, then name them. Suggested names are shown under a face."
+      : "All selected: click the faces that don't belong to deselect them, then name the rest."}
+      <kbd>Enter</kbd> name · <kbd>Esc</kbd> to the next group. 🔍 shows the photo.</div>
+    <div class="bar">
+      <input type="text" id="name" list="names" placeholder="Name" value="${esc(suggest)}" autocomplete="off">
+      <button class="primary" id="doName">Name</button>
+      <button id="doStranger" title="People you don't know or don't want to name">Strangers</button>
+      <button id="doNotFace">Not faces</button>
+      ${st.batch ? `<button id="selSuggested" title="Select every face with a suggested name; deselect the wrong ones">Select suggested</button>
+                    <button id="doSuggested" title="Each selected face gets its own suggested name">Accept suggestions</button>
+                    <button id="restStrangers" title="Selected: named first. Everything else on this page: strangers">Rest are strangers</button>`
+                 : `<button id="selAll">Select all</button><button id="selNone">Select none</button>`}
+      <button id="skip">Skip</button>
+      <span class="sub" id="selCount"></span>
+      ${suggest ? `<span class="sub">Looks like <b>${esc(suggest)}</b> (similarity ${g.suggest.sim})</span>` : ""}
+    </div>
+    <div class="faces" id="faces">${faces.map(f => faceHtml(f, !st.batch, f.who)).join("")}</div>`;
+  wireFaces($("#faces"), faces);
+  updateSelCount();
+  $("#small").onchange = e => { st.small = e.target.checked; st.offset = 0; showNaming(); };
+  $("#regroup").onclick = () => { st.offset = 0; showNaming({ regroup: true }); };
+  $("#doName").onclick = () => nameSelected();
+  $("#doStranger").onclick = () => mark(selected(), "stranger");
+  $("#doNotFace").onclick = () => mark(selected(), "notface");
+  $("#skip").onclick = () => { st.offset += st.batch ? Math.max(1, st.batchGroups) : 1; showNaming(); };
+  if (st.batch) {
+    $("#doSuggested").onclick = acceptSuggestions;
+    $("#selSuggested").onclick = () => {
+      const has = new Set(faces.filter(f => f.who).map(f => f.id));
+      document.querySelectorAll(".face").forEach(el => el.classList.toggle("sel", has.has(+el.dataset.id)));
+      updateSelCount();
+    };
+    $("#restStrangers").onclick = restStrangers;
+  } else {
+    $("#selAll").onclick = () => { document.querySelectorAll(".face").forEach(el => el.classList.add("sel")); updateSelCount(); };
+    $("#selNone").onclick = () => { document.querySelectorAll(".face").forEach(el => el.classList.remove("sel")); updateSelCount(); };
+  }
+  $("#name").onkeydown = e => { if (e.key === "Enter") nameSelected(); };
+  if (!st.batch) $("#name").focus();
+}
+
+async function act(fn) {
+  try { await fn(); } catch (e) { alert(e.message); return false; }
+  return true;
+}
+async function nameSelected() {
+  const name = $("#name").value.trim(), ids = selected();
+  if (!ids.length) return alert("Select the faces to name first.");
+  if (!name) return $("#name").focus();
+  if (await act(() => post("/api/people/label", { face_ids: ids, status: "named", name, leftover: leftover(ids) }))) {
+    await loadPeople(); next();
+  }
+}
+// faces of a group that were shown but deselected: they don't belong, so they leave the group
+function leftover(ids) {
+  if (st.batch) return [];
+  const sel = new Set(ids);
+  return st.faces.map(f => f.id).filter(id => !sel.has(id));
+}
+async function mark(ids, status) {
+  if (!ids.length) return alert("Select faces first.");
+  if (await act(() => post("/api/people/label", { face_ids: ids, status, leftover: leftover(ids) }))) next();
+}
+async function acceptSuggestions() {
+  const byName = {};
+  for (const f of st.faces) if (f.who && selected().includes(f.id)) (byName[f.who] ||= []).push(f.id);
+  if (!Object.keys(byName).length) return alert("Select faces that have a suggested name.");
+  for (const [name, ids] of Object.entries(byName))
+    if (!await act(() => post("/api/people/label", { face_ids: ids, status: "named", name }))) return;
+  next();
+}
+async function restStrangers() {
+  const sel = new Set(selected());
+  if (sel.size && $("#name").value.trim()) {
+    if (!await act(() => post("/api/people/label", { face_ids: [...sel], status: "named", name: $("#name").value.trim() }))) return;
+  } else if (sel.size) return alert("Name the selected faces first (or deselect them).");
+  const rest = st.faces.map(f => f.id).filter(id => !sel.has(id));
+  if (!confirm(`Mark ${rest.length} faces as strangers?`)) return;
+  if (await act(() => post("/api/people/label", { face_ids: rest, status: "stranger" }))) { await loadPeople(); next(); }
+}
+function next() { showNaming(); }
+
+// ---- named people ---------------------------------------------------------------------
+
+async function showPeople(refetch = true) {
+  st.tab = "people"; st.person = null; st.splitsView = false; tabs();
+  const d = refetch || !st.people.length ? await loadPeople() : { people: st.people };
+  if (!d.people.length) {
+    $("#main").innerHTML = `<div class="empty">Nobody named yet: start in “Name faces”.</div>`;
+    return;
+  }
+  const years = p => p.first ? (p.first.slice(0, 4) === p.last.slice(0, 4) ? p.first.slice(0, 4) : `${p.first.slice(0, 4)}–${p.last.slice(0, 4)}`) : "";
+  const f = st.filter, low = s => s.toLowerCase();
+  if (f && f !== "-" && !st.groups.some(g => low(g.name) === low(f))) st.filter = null;
+  const shown = d.people.filter(p => !st.filter ? true : st.filter === "-" ? !p.groups.length
+                                    : p.groups.some(g => low(g) === low(st.filter)));
+  const ungrouped = d.people.filter(p => !p.groups.length).length;
+  const chip = (v, label) => `<button data-filter="${esc(v)}" class="${(st.filter || "") === v ? "on" : ""}">${label}</button>`;
+  $("#main").innerHTML = `
+    ${st.splits ? `<div class="warnbox">${st.splits} name${st.splits > 1 ? "s have notes" : " has a note"} in brackets, like
+      “${esc(d.people.find(p => /\(.*\)\s*$/.test(p.name))?.name || "")}”. Notes and groups now have their own place:
+      <a href="#splits" id="toSplits">split the names…</a></div>` : ""}
+    ${st.groups.length ? `<div class="filter"><span class="sub">Groups:</span>${chip("", `All ${d.people.length}`)}${
+      st.groups.map(g => chip(g.name, `${esc(g.name)} ${g.count}`)).join("")}${ungrouped < d.people.length ? chip("-", `no group ${ungrouped}`) : ""}</div>` : ""}
+    <div class="people">${shown.map(p => `
+    <div class="person" data-id="${p.id}">${p.cover ? `<img src="/faces/crop/${p.cover}" loading="lazy" alt="">` : "<img alt=\"\">"}
+      <div class="n">${esc(p.name)}</div>${p.note ? `<div class="note" title="${esc(p.note)}">${esc(p.note)}</div>` : ""}
+      ${p.groups.length ? `<div class="gchips">${p.groups.map(g => `<span class="gchip">${esc(g)}</span>`).join("")}</div>` : ""}
+      <div class="c">${p.faces} photos${years(p) ? ` · ${years(p)}` : ""}</div></div>`).join("")}</div>`;
+  document.querySelectorAll(".person").forEach(el => el.onclick = () => showPerson(+el.dataset.id));
+  document.querySelectorAll("[data-filter]").forEach(b => b.onclick = () => { st.filter = b.dataset.filter || null; showPeople(false); });
+  if ($("#toSplits")) $("#toSplits").onclick = e => { e.preventDefault(); showSplits(); };
+}
+
+// ---- names with notes in brackets -> name + group or note ------------------------------
+
+async function showSplits() {
+  st.tab = "people"; st.person = null; st.splitsView = true; tabs();
+  const d = await api("/api/people/splits");
+  if (!d.items.length) { st.splitsView = false; return showPeople(); }
+  $("#main").innerHTML = `
+    <div class="bar"><a href="#" id="back">← People</a> <h2 style="margin:0 8px">Split names</h2></div>
+    <div class="sub" style="max-width:80ch">The part in brackets moves out of the name. A label that several people share
+      becomes a <b>group</b> (you can filter people by it); the rest become a <b>note</b> (shown with the name, not searched).
+      Change anything before applying; untick a row to leave that name as it is.</div>
+    <table class="splits"><tr><th></th><th>Now</th><th>Name</th><th>As</th><th></th></tr>
+    ${d.items.map((it, i) => `<tr data-i="${i}" class="${it.conflict ? "off" : ""}">
+      <td><input type="checkbox" ${it.conflict ? "" : "checked"}></td>
+      <td>${esc(it.name)}</td>
+      <td><input type="text" data-f="name" value="${esc(it.new_name)}"></td>
+      <td><select data-f="kind"><option value="group" ${it.kind === "group" ? "selected" : ""}>group</option>
+          <option value="note" ${it.kind === "note" ? "selected" : ""}>note</option></select></td>
+      <td><input type="text" data-f="value" value="${esc(it.value)}" list="groupNames">
+        ${it.conflict ? `<span class="sub" style="color:var(--warn)">“${esc(it.new_name)}” is someone else: change the name</span>` : ""}</td>
+    </tr>`).join("")}</table>
+    <div class="bar"><button class="primary" id="apply">Apply</button><span class="sub" id="nSel"></span></div>`;
+  const rows = [...document.querySelectorAll("table.splits tr[data-i]")];
+  const count = () => {
+    rows.forEach(r => r.classList.toggle("off", !r.querySelector("input[type=checkbox]").checked));
+    $("#nSel").textContent = `${rows.filter(r => r.querySelector("input[type=checkbox]").checked).length} of ${rows.length} names`;
+  };
+  rows.forEach(r => r.querySelector("input[type=checkbox]").onchange = count);
+  count();
+  $("#back").onclick = e => { e.preventDefault(); st.splitsView = false; showPeople(); };
+  $("#apply").onclick = async () => {
+    const items = rows.filter(r => r.querySelector("input[type=checkbox]").checked).map(r => {
+      const v = f => r.querySelector(`[data-f=${f}]`).value.trim(), it = d.items[+r.dataset.i];
+      return { id: it.id, name: v("name"), [v("kind")]: v("value") || null };
+    });
+    if (!items.length) return;
+    if (await act(() => post("/api/people/splits", { items }))) { st.splitsView = false; await loadPeople(); showPeople(); }
+  };
+}
+
+async function showPerson(id) {
+  const d = await api(`/api/people/${id}/faces?limit=1000`);
+  st.tab = "people"; st.person = d.person; st.faces = d.faces; tabs();
+  $("#main").innerHTML = `
+    <div class="bar"><a href="#" id="back">← People</a> <h2 style="margin:0 8px">${esc(d.person.name)}</h2>
+      <span class="sub">${d.total} photos${d.total > d.faces.length ? ` (showing ${d.faces.length})` : ""}</span>
+      <a href="#suggest=${id}" id="suggLink" style="display:none"></a></div>
+    <div class="bar">
+      <input type="text" id="rename" list="names" value="${esc(d.person.name)}">
+      <button id="doRename" title="Renaming to the name of another person merges the two">Rename / merge</button>
+      <button class="danger" id="forget" title="The faces become unnamed again">Forget this person</button>
+    </div>
+    <div class="about">
+      <label class="sub" for="note">Note</label>
+      <input type="text" id="note" value="${esc(d.person.note || "")}" placeholder="e.g. Venla’s sailing buddy (shown with the name, not searched)">
+      <label class="sub" for="groups">Groups</label>
+      <input type="text" id="groups" value="${esc((d.person.groups || []).join(", "))}" list="groupNames"
+             placeholder="e.g. purjehdus, family (comma between groups)">
+      <span></span><span><button id="saveAbout">Save</button> <span class="sub" id="aboutMsg"></span></span>
+    </div>
+    <div class="sub" style="margin-bottom:8px">Select faces that aren't ${esc(d.person.name)}:</div>
+    <div class="bar">
+      <button id="notThem">Not ${esc(d.person.name)}</button>
+      <input type="text" id="moveTo" list="names" placeholder="…someone else">
+      <button id="doMove">Move</button>
+      <button id="doStranger">Stranger</button>
+      <span class="sub" id="selCount"></span>
+    </div>
+    <div class="faces" id="faces">${d.faces.map(f => faceHtml(f, false)).join("")}</div>`;
+  wireFaces($("#faces"), d.faces);
+  updateSelCount();
+  $("#back").onclick = e => { e.preventDefault(); showPeople(); };
+  api(`/api/people/${id}/suggestions?limit=1`).then(sg => {
+    if (!sg.total || !$("#suggLink")) return;
+    Object.assign($("#suggLink"), { textContent: `${sg.total} more look like ${d.person.name}: check them →` });
+    $("#suggLink").style.display = "";
+    $("#suggLink").onclick = e => { e.preventDefault(); showPersonSuggestions(id); };
+  }).catch(() => {});
+  $("#doRename").onclick = async () => {
+    const name = $("#rename").value.trim();
+    if (!name || name === d.person.name) return;
+    const other = st.people.find(p => p.name.toLowerCase() === name.toLowerCase() && p.id !== id);
+    if (other && !confirm(`${other.name} already exists. Merge ${d.person.name} into ${other.name}?`)) return;
+    let r; if (await act(async () => { r = await post(`/api/people/${id}`, { name }, "PATCH"); })) { await loadPeople(); showPerson(r.id); }
+  };
+  const saveAbout = async () => {
+    const groups = $("#groups").value.split(",").map(g => g.trim()).filter(Boolean);
+    let r;
+    if (await act(async () => { r = await post(`/api/people/${id}`, { note: $("#note").value, groups }, "PATCH"); })) {
+      $("#note").value = r.person.note || ""; $("#groups").value = r.person.groups.join(", ");
+      $("#aboutMsg").textContent = "Saved"; loadPeople();
+      setTimeout(() => { if ($("#aboutMsg")) $("#aboutMsg").textContent = ""; }, 1500);
+    }
+  };
+  $("#saveAbout").onclick = saveAbout;
+  $("#note").onkeydown = $("#groups").onkeydown = e => { if (e.key === "Enter") saveAbout(); };
+  $("#forget").onclick = async () => {
+    if (!confirm(`Forget ${d.person.name}? Their ${d.total} faces become unnamed again.`)) return;
+    if (await act(() => api(`/api/people/${id}`, { method: "DELETE" }))) showPeople();
+  };
+  const redo = async ok => { if (ok) { await loadPeople(); showPerson(id); } };
+  $("#notThem").onclick = async () => {
+    const ids = selected(); if (!ids.length) return alert("Select faces first.");
+    redo(await act(() => post("/api/people/label", { face_ids: ids, status: "clear" })));
+  };
+  $("#doMove").onclick = async () => {
+    const ids = selected(), name = $("#moveTo").value.trim();
+    if (!ids.length || !name) return alert("Select faces and type the name.");
+    redo(await act(() => post("/api/people/label", { face_ids: ids, status: "named", name })));
+  };
+  $("#doStranger").onclick = async () => {
+    const ids = selected(); if (!ids.length) return alert("Select faces first.");
+    redo(await act(() => post("/api/people/label", { face_ids: ids, status: "stranger" })));
+  };
+}
+
+// ---- suggestions: unnamed faces that look like someone named ---------------------------------
+
+async function showSuggestions() {
+  st.tab = "sugg"; st.person = null; tabs();
+  const d = await api("/api/people/suggestions");
+  if (!d.people.length) {
+    $("#main").innerHTML = `<div class="empty">No suggestions: no unnamed face looks enough like anyone named.</div>`;
+    return;
+  }
+  $("#main").innerHTML = `<div class="sub" style="margin:4px 0 12px">Unnamed faces that look like someone you have named
+      (${d.total} in all). New photos show up here as their faces are found.</div>
+    <div class="people">${d.people.map(p => `
+    <div class="person" data-id="${p.id}"><img src="/faces/crop/${p.cover}" loading="lazy" alt="">
+      <div class="n">${esc(p.name)}?</div><div class="c">${p.count} faces to check</div></div>`).join("")}</div>`;
+  document.querySelectorAll(".person").forEach(el => el.onclick = () => showPersonSuggestions(+el.dataset.id));
+}
+
+async function showPersonSuggestions(id) {
+  const d = await api(`/api/people/${id}/suggestions?limit=60`);
+  st.tab = "sugg"; st.person = d.person; st.faces = d.faces; tabs();
+  const name = esc(d.person.name);
+  if (!d.faces.length) { showSuggestions(); return; }
+  $("#main").innerHTML = `
+    <div class="bar"><a href="#" id="back">← Suggestions</a> <h2 style="margin:0 8px">${name}?</h2>
+      <span class="sub">${d.total} faces look like ${name}${d.total > d.faces.length ? `; the newest ${d.faces.length} here` : ""}</span></div>
+    <div class="sub" style="margin-bottom:8px">All selected: click the faces that are <b>not</b> ${name}, then confirm.
+      The ones you deselect won't be suggested as ${name} again. 🔍 shows the photo.</div>
+    <div class="bar">
+      <button class="primary" id="confirm">Confirm selected as ${name}</button>
+      <button id="selAll">Select all</button><button id="selNone">Select none</button>
+      <span class="sub" id="selCount"></span>
+    </div>
+    <div class="faces" id="faces">${d.faces.map(f => faceHtml(f, true, null, f.sim)).join("")}</div>`;
+  wireFaces($("#faces"), d.faces);
+  updateSelCount();
+  $("#back").onclick = e => { e.preventDefault(); showSuggestions(); };
+  $("#selAll").onclick = () => { document.querySelectorAll(".face").forEach(el => el.classList.add("sel")); updateSelCount(); };
+  $("#selNone").onclick = () => { document.querySelectorAll(".face").forEach(el => el.classList.remove("sel")); updateSelCount(); };
+  $("#confirm").onclick = async () => {
+    const yes = selected(), no = d.faces.map(f => f.id).filter(f => !yes.includes(f));
+    if (no.length && !confirm(`${yes.length} faces as ${d.person.name}; ${no.length} deselected ones are not ${d.person.name}. OK?`)) return;
+    const ok = await act(async () => {
+      if (yes.length) await post("/api/people/label", { face_ids: yes, status: "named", name: d.person.name });
+      if (no.length) await post("/api/people/reject", { face_ids: no, person_id: id });
+    });
+    if (ok) { await loadPeople(); showPersonSuggestions(id); }
+  };
+}
+
+function tabs() {
+  const hash = st.tab === "people" ? (st.person ? `#person=${st.person.id}` : st.splitsView ? "#splits" : "#people")
+             : st.tab === "sugg" ? (st.person ? `#suggest=${st.person.id}` : "#suggestions")
+             : (st.offset ? `#name=${st.offset}` : "#name");
+  const sameTab = location.hash.split("=")[0] === hash.split("=")[0];
+  if (location.hash !== hash) history[sameTab ? "replaceState" : "pushState"](null, "", hash);
+  $("#tabName").classList.toggle("on", st.tab === "name");
+  $("#tabPeople").classList.toggle("on", st.tab === "people");
+  $("#tabSugg").classList.toggle("on", st.tab === "sugg");
+}
+$("#tabName").onclick = () => { st.offset = 0; showNaming(); };
+$("#tabPeople").onclick = () => showPeople();
+$("#tabSugg").onclick = () => showSuggestions();
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") {
+    if ($("#photo").classList.contains("open")) { $("#photo").classList.remove("open"); return; }
+    if (st.tab === "name" && $("#skip")) $("#skip").click();
+  }
+});
+
+function route() {
+  const m = location.hash.match(/^#person=(\d+)/);
+  if (m) return showPerson(+m[1]);
+  const sg = location.hash.match(/^#suggest=(\d+)/);
+  if (sg) return showPersonSuggestions(+sg[1]);
+  if (location.hash === "#suggestions") return showSuggestions();
+  if (location.hash === "#people") return showPeople();
+  if (location.hash === "#splits") return showSplits();
+  st.offset = +(location.hash.match(/^#name=(\d+)/) || [0, 0])[1];
+  return showNaming();
+}
+window.addEventListener("popstate", () => route().catch(e => alert(e.message)));
+
+(async () => {
+  try {
+    const d = await loadPeople();
+    if (d.enabled || d.counts.unnamed || d.counts.named) await route();
+  } catch (e) { $("#main").innerHTML = `<div class="warnbox">${esc(e.message)}</div>`; }
+})();
+</script>
+</body>
+</html>

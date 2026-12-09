@@ -1,0 +1,37 @@
+"""Local query translation to English with Helsinki-NLP Opus-MT models."""
+
+from __future__ import annotations
+
+import re
+
+from functools import lru_cache
+
+from .config import TRANSLATION_MODELS as MODELS
+
+
+@lru_cache(maxsize=None)
+def _load(lang: str):
+    from transformers import MarianMTModel, MarianTokenizer
+    from transformers.utils import logging as hf_logging
+
+    hf_logging.set_verbosity_error()
+    hf_logging.disable_progress_bar()
+
+    name = MODELS[lang]
+    return MarianTokenizer.from_pretrained(name), MarianMTModel.from_pretrained(name).eval()
+
+
+def to_english(text: str, lang: str) -> str:
+    if lang == "en":
+        return text
+    if lang not in MODELS:
+        raise ValueError(f"unsupported language {lang!r}; choose from en, {', '.join(MODELS)}")
+    import torch
+
+    tokenizer, model = _load(lang)
+    batch = tokenizer([text], return_tensors="pt", padding=True)
+    with torch.inference_mode():
+        out = model.generate(**batch, max_length=64, num_beams=4)
+    english = tokenizer.decode(out[0], skip_special_tokens=True)
+    # Opus-MT learned from subtitles: a lone word may come back as "♪ In the Hanko ♪"
+    return re.sub(r"\s+", " ", re.sub(r"[♪♫]", " ", english)).strip()

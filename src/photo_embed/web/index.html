@@ -1,0 +1,1157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>photo-embed</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --panel: #ffffff; --text: #1d1d1b; --muted: #6b6b66; --line: #e2e1dc;
+    --accent: #1f5fbf; --accent-soft: #e6eefb; --mark: #fff1a8; --ok: #2e7d32; --bad: #c62828; --warn: #b26a00;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161615; --panel: #20201e; --text: #ececea; --muted: #9a9a94; --line: #34342f;
+            --accent: #7aa7ff; --accent-soft: #1f2a3d; --mark: #5a4b00; --ok: #66bb6a; --bad: #ef5350; --warn: #ffb74d; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  header { position: sticky; top: 0; z-index: 5; display: flex; gap: 10px; align-items: center; padding: 12px 20px;
+           background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 16px; font-weight: 650; margin: 0 8px 0 0; white-space: nowrap; }
+  #q { flex: 1; min-width: 120px; font: inherit; font-size: 15px; padding: 8px 12px; border: 1px solid var(--line);
+       border-radius: 8px; background: var(--bg); color: var(--text); }
+  #q:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  select, button { font: inherit; padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px;
+                   background: var(--panel); color: var(--text); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  #statusPill { display: flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--muted); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); display: inline-block; }
+  .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); } .dot.busy { background: var(--warn); }
+  main { padding: 16px 20px 40px; }
+  #note { color: var(--muted); margin: 0 0 12px; min-height: 20px; }
+  #explain { margin: -6px 0 12px; font-size: 13px; color: var(--muted); }
+  #explain > summary, #explainJson > summary { cursor: pointer; width: fit-content; }
+  #explainBody { margin: 6px 0 4px 4px; color: var(--text); }
+  #explainBody ul { margin: 2px 0; padding-left: 20px; }
+  #explainBody .k { color: var(--muted); }
+  #explainJson pre { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px;
+                     overflow: auto; max-height: 320px; font-size: 12px; }
+  #filters { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 8px; }
+  #filters:empty { display: none; }
+  #eventDesc { margin: 0 0 8px; max-width: 900px; } #eventDesc:empty { display: none; }
+  .fchip { display: inline-flex; align-items: center; gap: 6px; background: var(--accent-soft); border-radius: 999px;
+           padding: 3px 4px 3px 12px; font-size: 13px; }
+  .fchip button { border: none; background: none; padding: 0 8px; color: var(--muted); font-size: 15px; }
+  .fchip.neg { background: #f6e3e1; }
+  /* refine: facets of the results */
+  #facets { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px 12px;
+            margin: 0 0 14px; }
+  #facets:empty { display: none; }
+  #facets .fhead { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+  #facets .fhead b { font-weight: 600; }
+  #facets .fhead .sub { color: var(--muted); font-size: 12px; }
+  #facets .fhead .linkish { margin-left: auto; font-size: 13px; }
+  #facets.closed .fbody { display: none; }
+  .tl { margin-top: 10px; }
+  .tl .bars { display: flex; align-items: flex-end; gap: 2px; height: 64px; border-bottom: 1px solid var(--line); }
+  .tl .bar { flex: 1 1 0; min-width: 3px; height: 100%; display: flex; align-items: flex-end;
+             cursor: pointer; background: none; border: none; padding: 0; border-radius: 0; }
+  .tl .bar i { display: block; width: 100%; background: var(--accent); opacity: .55; border-radius: 4px 4px 0 0; }
+  .tl .bar:hover i, .tl .bar:focus-visible i { opacity: 1; }
+  .tl .bar.on i { opacity: 1; }
+  .tl .bar.zero { cursor: default; }
+  .tl .axis { display: flex; justify-content: space-between; gap: 2px; font-size: 11px; color: var(--muted); margin-top: 3px;
+              font-variant-numeric: tabular-nums; }
+  .tl .axis.each span { flex: 1 1 0; text-align: center; overflow: hidden; white-space: nowrap; }
+  .tl .read { font-size: 12px; color: var(--muted); min-height: 17px; margin-top: 2px; }
+  .fgroups { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 6px 18px; margin-top: 8px; }
+  .fgroup h4 { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 6px 0 5px;
+               font-weight: 600; }
+  .fgroup .chips { gap: 5px; }
+  .fopt { font-size: 13px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg);
+          max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fopt small { color: var(--muted); font-variant-numeric: tabular-nums; margin-left: 3px; }
+  .fopt:hover { border-color: var(--accent); }
+  .fopt.on { background: var(--accent-soft); border-color: var(--accent); }
+  #hiddenBox { margin-top: 24px; } #hiddenBox:not([open]) .grid { display: none; }
+  #hiddenBox summary { cursor: pointer; color: var(--muted); margin-bottom: 8px; }
+  .linkish { border: none; background: none; color: var(--accent); padding: 0; cursor: pointer; font: inherit; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; cursor: pointer;
+          display: flex; flex-direction: column; }
+  .card:hover, .card:focus { border-color: var(--accent); outline: none; }
+  .card img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; background: var(--line); }
+  .card .meta { padding: 6px 8px; font-size: 12px; color: var(--muted); overflow: hidden; }
+  .card .meta .name { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 2px; }
+  .snippet { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .why { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+  .why span + span::before { content: " · "; }
+  #more { display: none; margin: 18px auto 0; }
+  .empty { color: var(--muted); padding: 40px 0; text-align: center; }
+
+  /* detail view */
+  #detail { position: fixed; inset: 0; z-index: 10; display: none; background: rgba(0,0,0,.82); }
+  #detail.open { display: flex; }
+  #detail .stage { flex: 1; display: flex; align-items: center; justify-content: center; position: relative; min-width: 0; }
+  #detail .stage img { max-width: 100%; max-height: 100vh; object-fit: contain; display: block; }
+  #detail .pic { position: relative; max-width: 100%; max-height: 100vh; }
+  #boxes .fbox { position: absolute; border: 2px solid rgba(255,255,255,.75); border-radius: 4px; opacity: 0;
+                 transition: opacity .15s; pointer-events: none; }
+  #boxes .fbox span { position: absolute; left: -2px; top: 100%; margin-top: 2px; background: rgba(0,0,0,.65); color: #fff;
+                      font-size: 12px; padding: 0 5px; border-radius: 4px; white-space: nowrap; }
+  #detail .pic:hover #boxes .fbox { opacity: .9; }
+  #boxes .fbox.hot { opacity: 1; border-color: #ffd54f; box-shadow: 0 0 0 2px rgba(0,0,0,.4); }
+  .facerow { display: flex; gap: 8px; align-items: center; padding: 5px 4px; border-radius: 8px; }
+  .facerow:hover, .facerow.hot { background: var(--accent-soft); }
+  .facerow img { width: 44px; height: 44px; border-radius: 6px; object-fit: cover; flex: none; }
+  .facerow .who { flex: 1; min-width: 0; }
+  .facerow .acts { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 3px; }
+  .facerow .acts button, .facerow .acts input { padding: 2px 7px; font-size: 12px; }
+  .facerow .acts input { width: 130px; }
+  #detail .nav { position: absolute; top: 50%; transform: translateY(-50%); background: rgba(0,0,0,.4); color: #fff;
+                 border: none; font-size: 28px; width: 44px; height: 64px; border-radius: 8px; }
+  #detail .prev { left: 10px; } #detail .next { right: 10px; }
+  #detail aside { width: 360px; max-width: 45vw; background: var(--panel); overflow-y: auto; padding: 16px; }
+  aside h2 { font-size: 15px; margin: 0 0 2px; word-break: break-all; }
+  aside h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 18px 0 6px; }
+  aside .sub { color: var(--muted); font-size: 12px; word-break: break-all; }
+  aside .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; background: var(--accent-soft); border-radius: 999px;
+          padding: 2px 4px 2px 10px; font-size: 13px; }
+  .chip small { color: var(--muted); }
+  .chip button { border: none; background: none; padding: 0 6px; color: var(--muted); }
+  .tagform { display: flex; gap: 6px; margin-top: 8px; }
+  .tagform input, aside textarea { flex: 1; font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px;
+                                   background: var(--bg); color: var(--text); min-width: 0; }
+  aside textarea { width: 100%; min-height: 60px; resize: vertical; }
+  .ocr { font-size: 12px; color: var(--muted); }
+  .ocr div { padding: 1px 0; }
+  .close { position: absolute; top: 10px; right: 10px; z-index: 2; }
+  .warnbox { background: var(--accent-soft); border-radius: 6px; padding: 6px 8px; font-size: 12px; margin-top: 8px; }
+
+  /* status panel */
+  #statusPanel { display: none; position: fixed; top: 60px; right: 16px; z-index: 8; width: 420px; max-width: calc(100vw - 32px);
+                 background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px;
+                 box-shadow: 0 8px 30px rgba(0,0,0,.15); }
+  #statusPanel.open { display: block; }
+  #statusPanel table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  #statusPanel td { padding: 4px 4px; border-top: 1px solid var(--line); vertical-align: top; }
+  #statusPanel .path { color: var(--muted); font-size: 12px; word-break: break-all; }
+  /* library folders */
+  #library { position: fixed; inset: 0; z-index: 12; display: none; background: rgba(0,0,0,.45); overflow-y: auto; }
+  #library.open { display: block; }
+  #library .sheet { max-width: 860px; margin: 40px auto; background: var(--panel); border-radius: 12px; padding: 20px 22px 24px;
+                    box-shadow: 0 12px 40px rgba(0,0,0,.25); position: relative; }
+  #library h2 { margin: 0 0 4px; font-size: 18px; }
+  #library h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 22px 0 6px; }
+  #library .intro, #library .sub { color: var(--muted); font-size: 13px; }
+  .lroot { display: grid; grid-template-columns: 16px 1fr auto; gap: 4px 10px; align-items: start; padding: 12px 0;
+           border-top: 1px solid var(--line); }
+  .lroot .dot { margin-top: 6px; }
+  .lroot .path { color: var(--muted); font-size: 12px; word-break: break-all; }
+  .lroot .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .lroot .acts button { padding: 4px 9px; font-size: 13px; }
+  .lroot .msg { grid-column: 2 / 4; font-size: 12px; }
+  .bad-text { color: var(--bad); } .ok-text { color: var(--ok); } .warn-text { color: var(--warn); }
+  button.danger { color: var(--bad); }
+  .form { border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-top: 14px; background: var(--bg); }
+  .form label { display: block; font-size: 12px; color: var(--muted); margin: 10px 0 4px; }
+  .form input[type=text], .form textarea { width: 100%; font: inherit; padding: 7px 9px; border: 1px solid var(--line);
+                                           border-radius: 6px; background: var(--panel); color: var(--text); }
+  .form textarea { min-height: 54px; resize: vertical; }
+  .pathrow { display: flex; gap: 6px; } .pathrow input { flex: 1; }
+  .browser { border: 1px solid var(--line); border-radius: 8px; margin-top: 8px; background: var(--panel); }
+  .browser .shortcuts { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; border-bottom: 1px solid var(--line); }
+  .browser .shortcuts button { padding: 2px 10px; font-size: 12px; border-radius: 999px; }
+  .browser .crumbs { padding: 6px 10px; font-size: 13px; border-bottom: 1px solid var(--line); word-break: break-all; }
+  .browser .crumbs button { border: none; background: none; padding: 0 2px; color: var(--accent); }
+  .browser ul { list-style: none; margin: 0; padding: 4px 0; max-height: 260px; overflow-y: auto; }
+  .browser li { padding: 4px 12px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .browser li:hover { background: var(--accent-soft); }
+  .browser .foot { display: flex; gap: 8px; align-items: center; padding: 8px; border-top: 1px solid var(--line); }
+  .browser .foot .sub { flex: 1; }
+  #checkMsg { font-size: 13px; margin-top: 6px; min-height: 18px; }
+  .formbtns { display: flex; gap: 8px; margin-top: 14px; }
+  @media (max-width: 700px) {
+    #detail.open { flex-direction: column; } #detail aside { width: 100%; max-width: none; max-height: 45vh; }
+    header h1 { display: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>photo-embed</h1>
+  <input id="q" type="search" placeholder="Search: boats at sunset · FIN 2716 · last October · Hanko · camera:R5" autocomplete="off" autofocus>
+  <select id="lang" title="Query language">
+    <option value="auto">Auto</option><option value="en">EN</option><option value="fi">FI</option><option value="sv">SV</option>
+  </select>
+  <button class="primary" id="go">Search</button>
+  <a id="peopleBtn" href="/people" title="Name the people in your photos" style="display:none"><button>People</button></a>
+  <a href="/events" title="Photos grouped by when and where they were taken"><button>Events</button></a>
+  <button id="libBtn" title="Library folders" style="display:none">Folders</button>
+  <span id="statusPill" role="button" tabindex="0" title="Library status"><span class="dot"></span><span id="statusText">…</span></span>
+</header>
+
+<div id="statusPanel" aria-live="polite"></div>
+
+<main>
+  <div id="filters"></div>
+  <p id="eventDesc"></p>
+  <p id="note"></p>
+  <details id="explain" style="display:none"><summary>How this search was understood</summary>
+    <div id="explainBody"></div>
+    <details id="explainJson"><summary>As JSON</summary><pre></pre></details>
+  </details>
+  <section id="facets" aria-label="Refine the results"></section>
+  <div class="grid" id="grid"></div>
+  <div class="empty" id="empty">Type something to search: a scene (“start line in strong wind”), a sail number (“FIN 2716”),
+    a time (“last summer”, “lokakuussa 2025”), a folder name, or combine them. Click a photo and choose “Similar” for more like it.
+    Or browse your <a href="/events">events and trips</a>.</div>
+  <button id="more">Show more</button>
+  <details id="hiddenBox"><summary id="hiddenSum"></summary>
+    <p class="sub">The NOT filter guesses from the picture and can be wrong. Remove the chip above to include these.</p>
+    <div class="grid" id="hiddenGrid"></div></details>
+</main>
+
+<div id="detail" role="dialog" aria-modal="true">
+  <div class="stage">
+    <button class="nav prev" id="prev" title="Previous (←)">‹</button>
+    <div class="pic"><img id="big" alt=""><div id="boxes"></div></div>
+    <button class="nav next" id="next" title="Next (→)">›</button>
+  </div>
+  <aside id="side"></aside>
+  <button class="close" id="close" title="Close (Esc)">✕</button>
+</div>
+
+<div id="library" role="dialog" aria-modal="true" aria-labelledby="libTitle">
+  <div class="sheet">
+    <button class="close" id="libClose" title="Close (Esc)">✕</button>
+    <h2 id="libTitle">Library folders</h2>
+    <div class="intro">Folders photo-embed reads photos from. Photos are only read, never changed or moved.</div>
+    <div class="row" style="margin-top:12px"><button class="primary" id="addRoot">+ Add folder</button>
+      <button id="libRescan">Scan all now</button><span class="sub" id="libPhase" style="align-self:center"></span></div>
+    <div id="rootForm"></div>
+    <div id="rootList"></div>
+    <div id="removedList"></div>
+  </div>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const noRefine = () => ({ people: [], groups: [], period: null, places: [], folders: [], events: [], themes: [] });
+const state = { refine: noRefine(), refineNames: {}, facetsOpen: localStorage.getItem("facets") !== "0", mode: null, query: "", lang: "auto", dates: true, probable: false, unlocated: false, similarTo: null, k: 60, hits: [], hidden: [], hiddenTotal: 0, index: -1, near: null };
+const shown = () => state.hits.concat(state.hidden);  // the detail view pages through both
+
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function highlight(text, query) {
+  let out = esc(text);
+  const words = (query.toUpperCase().match(/[\p{L}\p{N}]+/gu) || []).filter(w => w.length > 1 || /\d/.test(w));
+  for (const w of words) out = out.replace(new RegExp(`\\b(${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})\\b`, "g"), "<mark>$1</mark>");
+  return out;
+}
+// ---- what matched (hints from the search) ----
+const HINT_ICON = { person: "👤", text: "🔤", tag: "🏷", folder: "📁", place: "📍", visual: "👁" };
+const HINT_TITLE = { person: "People named in the photo", text: "Text in the photo", tag: "Tag or caption", folder: "Folder name",
+                     place: "Place", visual: "Best-fitting alternative" };
+function markWords(text, words) {
+  let out = esc(text);
+  for (const w of words || []) {
+    const re = new RegExp(`(?<![\\p{L}\\p{N}])(${esc(w).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})(?![\\p{L}\\p{N}])`, "giu");
+    out = out.replace(re, "<mark>$1</mark>");
+  }
+  return out;
+}
+function hintsHtml(why) {
+  return (why || []).map(w => `<span title="${esc(w.title ? `${HINT_TITLE[w.kind]}: ${w.title}` : HINT_TITLE[w.kind] || "")}">${
+    HINT_ICON[w.kind] || ""} ${markWords(w.text, w.match)}</span>`).join("");
+}
+function fmtTime(ts) { return ts ? new Date(ts * 1000).toLocaleString() : "never"; }
+
+async function api(url, opts = {}) {
+  opts.headers = { "X-Photo-Embed": "1", ...(opts.headers || {}) };
+  const r = await fetch(url, opts);
+  if (!r.ok) {
+    let msg = r.statusText;
+    try { msg = (await r.json()).detail || msg; } catch {}
+    throw new Error(msg);
+  }
+  return r.json();
+}
+
+// ---- search ---------------------------------------------------------------
+async function runSearch(push = true, keepRefine = false) {
+  const q = $("#q").value.trim();
+  if (!q && !(keepRefine && refined())) return;
+  if (push && !keepRefine) state.refine = noRefine();
+  Object.assign(state, { mode: "search", query: q, lang: $("#lang").value, similarTo: null, k: 60 });
+  if (push) { state.dates = true; pushSearchState(); }
+  await load();
+}
+function pushSearchState() {
+  if (!state.query && !refined()) { history.pushState({}, "", location.pathname); return; }  // nothing left: the start
+  history.pushState({}, "", `#q=${encodeURIComponent(state.query)}&lang=${state.lang}${state.dates ? "" : "&dates=0"}${
+    state.probable ? "&probable=1" : ""}${state.unlocated ? "&unlocated=1" : ""}${refined() ? `&r=${encodeURIComponent(JSON.stringify(state.refine))}` : ""}`);
+}
+const refined = () => { const r = state.refine; return !!(r.people.length || r.groups.length || r.period || r.places.length || r.folders.length || r.events.length || r.themes.length); };
+function setRefine(change) { Object.assign(state.refine, change); state.k = 60; pushSearchState(); load(); }
+// after a part of the query was removed: search again, browse what's picked, or back to the start
+function rerun() {
+  if ($("#q").value.trim() || refined()) { runSearch(true, true); return; }
+  showStart(); history.pushState({}, "", location.pathname);
+}
+function setDates(on) { state.dates = on; state.k = 60; pushSearchState(); load(); }
+function setProbable(on) { state.probable = on; state.k = 60; pushSearchState(); load(); }
+function setUnlocated(on) { state.unlocated = on; state.k = 60; pushSearchState(); load(); }
+async function runSimilar(id, name) {
+  Object.assign(state, { mode: "similar", similarTo: { id, name }, k: 60 });
+  history.pushState({ sim: id, name }, "", `#similar=${id}`);
+  closeDetail();
+  await load();
+}
+// the start view: no query and nothing picked (e.g. the last pick of an event view removed)
+const START_HTML = $("#empty").innerHTML;
+function showStart() {
+  Object.assign(state, { mode: null, query: "", hits: [], hidden: [], hiddenTotal: 0, near: null, k: 60, refine: noRefine() });
+  for (const id of ["#filters", "#facets", "#grid", "#hiddenGrid"]) $(id).innerHTML = "";
+  $("#note").textContent = ""; $("#eventDesc").textContent = "";
+  renderExplain(null);
+  $("#hiddenBox").style.display = "none"; $("#more").style.display = "none";
+  $("#empty").innerHTML = START_HTML; $("#empty").style.display = "block";
+}
+async function load() {
+  if (state.mode === "search" && !state.query && !refined()) { showStart(); return; }
+  $("#note").textContent = "Searching…";
+  try {
+    let data;
+    if (state.mode === "search") {
+      data = await api(`/api/search?q=${encodeURIComponent(state.query)}&lang=${state.lang}&k=${state.k}&dates=${state.dates ? 1 : 0}&probable=${state.probable ? 1 : 0}${state.unlocated ? "&unlocated=1" : ""}${
+        refined() ? `&refine=${encodeURIComponent(JSON.stringify(state.refine))}` : ""}`);
+      const parts = [];
+      if (data.semantic_text && data.semantic_text.toLowerCase() !== state.query.toLowerCase())
+        parts.push(`Searching for “${data.semantic_text}”`);
+      if (data.note) parts.push(data.note);
+      if (data.undated_excluded) parts.push(`${data.undated_excluded} photos without a date not included`);
+      $("#note").textContent = parts.join(" · ");
+      state.near = data.near;
+      renderFilters(data);
+      renderFacets(data.facets);
+      $("#eventDesc").textContent = data.event?.description || "";
+      renderExplain(data.interpretation);
+    } else {
+      data = await api(`/api/photos/${state.similarTo.id}/similar?k=${state.k}`);
+      $("#note").textContent = `Photos similar to ${state.similarTo.name}`;
+      $("#filters").innerHTML = "";
+      $("#facets").innerHTML = "";
+      $("#eventDesc").textContent = "";
+      state.near = null;
+      renderExplain(null);
+    }
+    state.hits = data.hits;
+    state.hidden = data.hidden || []; state.hiddenTotal = data.hidden_total || 0;
+    render();
+  } catch (e) { $("#note").textContent = `Error: ${e.message}`; }
+}
+const CAMERA_RE = /(^|\s)(?:camera|kamera|cam):(?:"[^"]+"|\S+)/gi;
+// ---- "How this search was understood": the structured query, readable ----
+function condHtml(c) {
+  const list = items => `<ul>${items.map(i => `<li>${condHtml(i)}</li>`).join("")}</ul>`;
+  switch (c.type) {
+    case "all": return c.items.length ? `all of:${list(c.items)}` : "no conditions";
+    case "any": return `any of:${list(c.items)}`;
+    case "not": return `<b>not</b> ${condHtml(c.item)}`;
+    case "date": return `📅 taken: ${esc(c.label)} <span class="k">(${[
+      ...c.ranges.map(r => `${r[0]} – ${r[1]}, end excluded`),
+      ...(c.every || []).map(e => `months ${e.months.join(", ")} of ${e.years ? `${e.years[0]}–${e.years[1]}` : "any year"}`)].join("; ")})</span>`;
+    case "camera": return `📷 camera or lens matches “${esc(c.match)}”`;
+    case "text": return `🔤 text “${esc(c.tokens.join(" "))}” in the photo, its tags or folder names`;
+    case "near": return `📍 taken near ${esc(c.label)} <span class="k">(${c.radius_km ? `within ${c.radius_km} km` : "radius grows until photos are found"}; photos without GPS: by folder or tag name)</span>`;
+    case "person": {
+      const name = Object.fromEntries(c.person_ids.map((p, i) => [p, c.names[i]]));
+      const groups = (c.groups && c.groups.length ? c.groups : c.person_ids.map(p => [p]))
+        .map((g, _, all) => (all.length > 1 && g.length > 1 ? "(" : "") + g.map(p => esc(name[p])).join(" <b>or</b> ")
+                            + (all.length > 1 && g.length > 1 ? ")" : ""));
+      return `👤 ${groups.join(c.match === "any" ? " <b>or</b> " : " <b>and</b> ")} in the photo
+      <span class="k">(named on the People page${c.term ? `; “${esc(c.term)}”` : ""})</span>`; }
+    case "name": return `📁 “${esc(c.term || c.words.join(" "))}” in folder, place or tag names`;
+    case "looks_like": return `👁 seems to show “${esc(c.text)}”${c.term.toLowerCase() !== c.text ? ` <span class="k">(${esc(c.term)})</span>` : ""}
+      <span class="k">— a guess from the picture</span>`;
+    default: return esc(JSON.stringify(c));
+  }
+}
+function renderExplain(q) {
+  const box = $("#explain");
+  box.style.display = q ? "block" : "none";
+  if (!q) return;
+  const v = q.visual;
+  const looking = !v ? `<span class="k">nothing visual — listed by date</span>`
+    : v.alternatives?.length ? `any of ${v.alternatives.map(a => `“${esc(a)}”`).join(", ")}`
+    : `“${esc(v.text)}”`;
+  const rows = [
+    `<div><span class="k">Looks for:</span> ${looking}${v?.original ? ` <span class="k">(typed: ${esc(v.original)})</span>` : ""}</div>`,
+    `<div><span class="k">Language:</span> ${{en: "English", fi: "Finnish", sv: "Swedish"}[q.lang] || esc(q.lang)}${state.lang === "auto" ? ` <span class="k">(detected; choose one in the menu if wrong)</span>` : ""}</div>`,
+    `<div><span class="k">Only photos matching:</span> ${condHtml(q.where)}</div>`,
+  ];
+  if (q.boost.length) rows.push(`<div><span class="k">First, photos with these words in folder, place or tag names:</span>
+    ${q.boost.map(w => esc(w.toLowerCase())).join(", ")}</div>`);
+  const forms = Object.entries(q.forms || {});
+  if (forms.length) rows.push(`<div><span class="k">Word forms also matched in names:</span>
+    ${forms.map(([w, fs]) => `${esc(w.toLowerCase())} → ${fs.map(f => esc(f.toLowerCase())).join(", ")}`).join("; ")}</div>`);
+  if (q.ignored.length) rows.push(`<div><span class="k">Not used:</span> ${q.ignored.map(i =>
+    `“${esc(i.source)}” <span class="k">(${esc(i.reason)})</span>`).join(", ")}</div>`);
+  $("#explainBody").innerHTML = rows.join("");
+  $("#explainJson pre").textContent = JSON.stringify(q, null, 2);
+}
+// the query language: remembered; "Auto" detects it per query
+$("#lang").value = localStorage.getItem("lang") || "auto";
+$("#lang").addEventListener("change", () => localStorage.setItem("lang", $("#lang").value));
+// remember whether the user keeps it open
+for (const id of ["explain", "explainJson"]) {
+  const d = document.getElementById(id);
+  d.open = localStorage.getItem(id) === "1";
+  d.addEventListener("toggle", () => localStorage.setItem(id, d.open ? "1" : "0"));
+}
+
+function renderFilters(data) {
+  const f = $("#filters");
+  let html = "";
+  if (data.date_label) html += `<span class="fchip" title="Date filter understood from your query">📅 ${esc(data.date_label)}
+      <button id="noDates" title="Don't treat this as a date">×</button></span>`;
+  else if (!state.dates) html += `<span class="sub">Dates in the query are ignored ·
+      <button class="linkish" id="useDates">interpret dates</button></span>`;
+  (data.negations || []).forEach((n, i) => {
+    const how = { visual: "Photos that seem to show this are hidden (a guess from the picture)",
+                  name: "Photos in folders, places or tags with this name are left out",
+                  person: "Photos where you named this person are left out",
+                  text: "Photos with this text are left out",
+                  ignored: "Too common a word to filter on" }[n.kind];
+    html += `<span class="fchip neg" title="${esc(how)}">🚫 ${esc(n.term)}${n.meaning ? ` (${esc(n.meaning)})` : ""}${n.kind === "ignored" ? " (ignored)" : ""}
+      <button data-neg="${i}" title="Remove this NOT">×</button></span>`;
+  });
+  if (data.near) html += `<span class="fchip" title="${esc(`Taken near ${data.near.label}: the radius grows until photos are found`)}">📍 near ${esc(data.near.place)} · within ${data.near.radius_km} km
+      <button id="noNear" title="Remove the place filter">×</button></span>`;
+  if (data.near && (data.near.no_location || state.unlocated)) html += `<label class="sub" title="Photos with no GPS position and no folder or tag name for the place (e.g. WhatsApp images): they could have been taken anywhere. Shown ranked a little lower, marked 📍?">
+      <input type="checkbox" id="unlocated" ${state.unlocated ? "checked" : ""}> include ${
+      data.near.no_location.toLocaleString()} photo${data.near.no_location === 1 ? "" : "s"} without location</label>`;
+  (data.people || []).forEach((p, i) => {
+    html += `<span class="fchip" title="${p.probable ? "Faces you named, and unnamed faces very like them (marked with ?)"
+                                                     : "Faces you named on the People page"}">👤 ${esc(p.label || p.names.join(", "))}${
+        p.probable && p.probable_found ? ` <small>(+${p.probable_found} probably)</small>` : ""}
+      <button data-person="${i}" title="Remove this person filter">×</button></span>`;
+  });
+  if ((data.people || []).length || (data.negations || []).some(n => n.kind === "person"))
+    html += `<label class="sub" title="Also photos with unnamed faces that look very much like them (a guess: name them on the People page to be sure)">
+      <input type="checkbox" id="probable" ${state.probable ? "checked" : ""}> include probable matches</label>`;
+  if (data.camera_label) html += `<span class="fchip" title="Camera filter">📷 ${esc(data.camera_label)}
+      <button id="noCamera" title="Remove the camera filter">×</button></span>`;
+  const r = state.refine, picked = (icon, text, kind, value, title) => `<span class="fchip" title="${esc(title)}">${icon} ${esc(text)}
+      <button data-unrefine="${kind}" data-value="${esc(value)}" title="Remove">×</button></span>`;
+  if (r.period) html += picked("📅", periodText(r.period), "period", r.period, "Picked from the timeline below");
+  r.people.forEach(p => html += picked("👤", state.refineNames[p] || `#${p}`, "people", p, "Picked below: photos where you named this person"));
+  r.groups.forEach(g => html += picked("👥", g, "groups", g, "Picked below: photos with someone from this group (groups are set on the People page)"));
+  r.places.forEach(p => html += picked("📍", p, "places", p, "Picked below: photos taken in this town"));
+  r.folders.forEach(p => html += picked("📁", p.split("/").pop(), "folders", p, `Picked below: folder ${p}`));
+  r.themes.forEach(p => html += picked("🏷", state.refineNames["theme:" + p] || p, "themes", p, "Photos that seem to show this (a guess from the picture)"));
+  r.events.forEach(p => html += picked(p.startsWith("t") ? "🧳" : "🗓", (data.facets?.picked_events || {})[p] || state.refineNames[p] || p,
+                                       "events", p, "Photos of this event (see the Events page)"));
+  f.innerHTML = html;
+  f.querySelectorAll("[data-unrefine]").forEach(b => b.onclick = () => {
+    const kind = b.dataset.unrefine, v = b.dataset.value;
+    setRefine({ [kind]: kind === "period" ? null : state.refine[kind].filter(x => String(x) !== v) });
+  });
+  if ($("#noDates")) $("#noDates").onclick = () => setDates(false);
+  if ($("#useDates")) $("#useDates").onclick = () => setDates(true);
+  f.querySelectorAll("[data-neg]").forEach(b => b.onclick = () => {
+    const src = data.negations[+b.dataset.neg].source;
+    $("#q").value = $("#q").value.replace(src, " ").replace(/\s+/g, " ").trim();
+    rerun();
+  });
+  f.querySelectorAll("[data-person]").forEach(b => b.onclick = () => {
+    const src = data.people[+b.dataset.person].source;
+    $("#q").value = $("#q").value.replace(src, " ").replace(/\s+/g, " ").trim();
+    rerun();
+  });
+  if ($("#probable")) $("#probable").onchange = e => setProbable(e.target.checked);
+  if ($("#unlocated")) $("#unlocated").onchange = e => setUnlocated(e.target.checked);
+  if ($("#noNear")) $("#noNear").onclick = () => {
+    $("#q").value = $("#q").value.replace(data.near.source, " ").replace(/\s+/g, " ").trim();
+    rerun();
+  };
+  if ($("#noCamera")) $("#noCamera").onclick = () => {
+    $("#q").value = $("#q").value.replace(CAMERA_RE, " ").replace(/\s+/g, " ").trim();
+    rerun();
+  };
+}
+// ---- refine: who, when, where and which folder ------------------------------
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+function shortDate(d) { return `${+d.slice(8, 10)} ${MONTHS[+d.slice(5, 7) - 1]} ${d.slice(0, 4)}`; }
+function periodText(p) { return p.length === 10 ? shortDate(p) : p.length === 7 ? `${MONTHS[+p.slice(5) - 1]} ${p.slice(0, 4)}` : p; }
+function timeline(months, days) {
+  // by day within two months, by month within two years, else by year; empty periods kept as gaps
+  if (days && days.length) {
+    const keys = [];
+    for (let t = new Date(days[0].day + "T12:00:00"), end = new Date(days[days.length - 1].day + "T12:00:00"); t <= end;
+         t.setDate(t.getDate() + 1))
+      keys.push(`${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`);
+    const count = Object.fromEntries(days.map(d => [d.day, d.count]));
+    return { unit: "day", bars: keys.map(k => ({ key: k, count: count[k] || 0 })) };
+  }
+  if (!months.length) return null;
+  const first = months[0].month, last = months[months.length - 1].month;
+  const y0 = +first.slice(0, 4), y1 = +last.slice(0, 4);
+  const byMonth = (y1 - y0) * 12 + (+last.slice(5) - +first.slice(5)) < 24;
+  const count = {};
+  for (const m of months) { const key = byMonth ? m.month : m.month.slice(0, 4); count[key] = (count[key] || 0) + m.count; }
+  const keys = [];
+  if (byMonth) for (let y = y0, mo = +first.slice(5); y < y1 || (y === y1 && mo <= +last.slice(5)); mo === 12 ? (y++, mo = 1) : mo++)
+    keys.push(`${y}-${String(mo).padStart(2, "0")}`);
+  else for (let y = y0; y <= y1; y++) keys.push(String(y));
+  return { unit: byMonth ? "month" : "year", bars: keys.map(k => ({ key: k, count: count[k] || 0 })) };
+}
+function renderFacets(fc) {
+  const box = $("#facets");
+  if (!fc || (!fc.total && !refined())) { box.innerHTML = ""; return; }
+  for (const p of fc.people) state.refineNames[p.id] = p.name;
+  for (const e of fc.events || []) state.refineNames[e.id] = e.label;
+  for (const t of fc.themes || []) state.refineNames["theme:" + t.key] = t.name;
+  const r = state.refine;
+  const tl = timeline(fc.months, fc.days);
+  let tlHtml = "";
+  if (tl && (tl.bars.length > 1 || r.period)) {
+    const max = Math.max(...tl.bars.map(b => b.count));
+    const label = k => tl.unit === "year" ? k : periodText(k);
+    const ends = tl.bars.length > 1 ? [label(tl.bars[0].key), label(tl.bars[tl.bars.length - 1].key)] : [label(tl.bars[0].key), ""];
+    tlHtml = `<div class="tl"><div class="bars" role="list">${tl.bars.map(b => `<button class="bar${b.count ? "" : " zero"}${
+        r.period === b.key ? " on" : ""}" role="listitem" data-period="${b.key}" data-read="${esc(label(b.key))}: ${
+        b.count.toLocaleString()} photo${b.count === 1 ? "" : "s"}" aria-label="${esc(label(b.key))}, ${b.count} photos"${
+        b.count ? "" : " disabled"}><i style="height:${b.count ? Math.max(4, Math.round(b.count / max * 100)) : 0}%"></i></button>`).join("")}</div>
+      ${tl.bars.length <= 16
+        ? `<div class="axis each">${tl.bars.map(b => `<span>${esc(tl.unit === "day" ? String(+b.key.slice(8)) :
+            tl.unit === "month" ? MONTHS[+b.key.slice(5, 7) - 1] : b.key)}</span>`).join("")}</div>`
+        : `<div class="axis"><span>${esc(ends[0])}</span><span>${esc(ends[1])}</span></div>`}
+      <div class="read" id="tlRead">${r.period ? `${esc(periodText(r.period))} picked · ` : ""}${
+        "By " + tl.unit}: click a bar to see only that ${tl.unit}${
+        r.period ? ` · <button class="linkish" id="tlAll">all dates</button>` : ""}${
+        fc.undated ? ` · ${fc.undated.toLocaleString()} without a date` : ""}</div></div>`;
+  }
+  const group = (title, kind, items, icon, key, text, more = 0) => {
+    // an option every photo has would not narrow anything (e.g. the person searched for), unless picked
+    items = items.filter(it => it.count < fc.total || state.refine[kind].map(String).includes(String(key(it))));
+    if (!items.length) return "";
+    const open = state.facetsMore === kind;
+    const shownItems = open ? items : items.slice(0, 10);
+    const extra = items.length - shownItems.length + (open ? 0 : more);
+    return `<div class="fgroup"><h4>${title}</h4><div class="chips">${shownItems.map(it => {
+      const on = state.refine[kind].map(String).includes(String(key(it)));
+      return `<button class="fopt${on ? " on" : ""}" data-kind="${kind}" data-value="${esc(key(it))}" title="${esc(
+        on ? "Click to remove" : kind === "people" ? (personNotes[key(it)] ? personNotes[key(it)] + " · " : "") + "Only photos with this person too"
+          : kind === "groups" ? `Only photos with someone from this group too (${it.people} people)`
+          : kind === "themes" ? "Only photos that seem to show this too (a guess from the picture)" : "Only these (several: any of them)")}${
+        kind === "folders" ? ` — ${esc(it.name)}` : ""}">${icon} ${esc(text(it))}<small>${it.count.toLocaleString()}</small></button>`;
+    }).join("")}${extra > 0 ? `<button class="linkish" data-more="${kind}">+${extra} more</button>`
+      : open && items.length > 10 ? `<button class="linkish" data-more="">fewer</button>` : ""}</div></div>`;
+  };
+  const scope = fc.scope === "shown"
+    ? `in the ${fc.total.toLocaleString()} results shown <span title="This search matches every photo by looks; add a person, place, date or word to count them all">ⓘ</span>`
+    : `${fc.total.toLocaleString()} matching photo${fc.total === 1 ? "" : "s"}`;
+  box.className = state.facetsOpen ? "" : "closed";
+  box.innerHTML = `<div class="fhead"><b>Refine</b><span class="sub">${scope}${fc.no_place && fc.places.length
+      ? ` · ${fc.no_place.toLocaleString()} without a place` : ""}</span>
+      ${refined() ? `<button class="linkish" id="refClear" style="margin-left:auto">clear picks</button>` : ""}
+      <button class="linkish" id="refToggle"${refined() ? ` style="margin-left:0"` : ""}>${state.facetsOpen ? "hide" : "show"}</button></div>
+    <div class="fbody">${tlHtml}<div class="fgroups">
+      ${group("People", "people", fc.people, "👤", it => it.id, it => it.name, fc.people_more)}
+      ${group("Groups", "groups", fc.groups || [], "👥", it => it.name, it => it.name)}
+      ${group("Places", "places", fc.places, "📍", it => it.name, it => it.name)}
+      ${group("Folders", "folders", fc.folders, "📁", it => it.name, it => it.label)}
+      ${group("Themes", "themes", fc.themes || [], "🏷", it => it.key, it => it.name)}
+      ${group("Events", "events", fc.events || [], "", it => it.id, it =>
+        `${it.trip ? "🧳" : "🗓"} ${it.label}${it.dated ? "" : " · " + shortDate(it.start)}`)}
+    </div></div>`;
+  $("#refToggle").onclick = () => { state.facetsOpen = !state.facetsOpen; localStorage.setItem("facets", state.facetsOpen ? "1" : "0"); renderFacets(fc); };
+  if ($("#refClear")) $("#refClear").onclick = () => { state.refine = noRefine(); state.k = 60; pushSearchState(); load(); };
+  if ($("#tlAll")) $("#tlAll").onclick = () => setRefine({ period: null });
+  const read = $("#tlRead"), idle = read ? read.innerHTML : "";
+  box.querySelectorAll(".bar").forEach(b => {
+    b.onmouseenter = b.onfocus = () => { read.textContent = b.dataset.read; };
+    b.onmouseleave = b.onblur = () => { read.innerHTML = idle; if ($("#tlAll")) $("#tlAll").onclick = () => setRefine({ period: null }); };
+    b.onclick = () => setRefine({ period: state.refine.period === b.dataset.period ? null : b.dataset.period });
+  });
+  box.querySelectorAll(".fopt").forEach(b => b.onclick = () => {
+    const kind = b.dataset.kind, v = kind === "people" ? +b.dataset.value : b.dataset.value;
+    const list = state.refine[kind];
+    setRefine({ [kind]: list.includes(v) ? list.filter(x => x !== v) : [...list, v] });
+  });
+  box.querySelectorAll("[data-more]").forEach(b => b.onclick = () => { state.facetsMore = b.dataset.more; renderFacets(fc); });
+}
+function fmtExposure(s) { return s >= 1 ? `${+s.toFixed(1)} s` : `1/${Math.round(1 / s)} s`; }
+function placeHtml(p) {
+  if (p.lat == null) return "";
+  const map = `https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=15/${p.lat}/${p.lon}`;
+  return `<div class="sub">📍 ${esc(p.place || `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`)} ·
+    <a href="${map}" target="_blank" rel="noopener noreferrer">Open in map</a></div>`;
+}
+function cameraHtml(p) {
+  const settings = [p.focal_mm ? `${+p.focal_mm} mm` : "", p.fnumber ? `f/${+p.fnumber}` : "",
+                    p.exposure_s ? fmtExposure(p.exposure_s) : "", p.iso ? `ISO ${p.iso}` : ""].filter(Boolean);
+  const parts = [p.camera, p.lens].filter(Boolean);
+  if (!parts.length && !settings.length) return "";
+  const cam = p.camera ? `<button class="linkish" id="sameCamera" title="Photos taken with this camera">${esc(p.camera)}</button>` : "";
+  return `<div class="sub">📷 ${[cam, p.lens ? esc(p.lens) : ""].filter(Boolean).join(" · ")}${
+    settings.length ? (parts.length ? " · " : "") + esc(settings.join(" · ")) : ""}</div>`;
+}
+function kmText(km) { return km < 1 ? "< 1 km" : `${km < 10 ? km.toFixed(1) : Math.round(km)} km`; }
+function card(h, i) {
+  return `
+    <div class="card" tabindex="0" data-i="${i}" title="${esc(h.path)}">
+      <img loading="lazy" src="/thumbs/${h.id}" alt="">
+      <div class="meta">
+        <div class="name">${esc(h.name)}</div>
+        <div>${esc(h.folder)}${h.taken_at ? " · " + esc(h.taken_at.slice(0, 10)) : ""}${
+          h.located === "unknown" ? ` · <span title="No location known: could have been taken anywhere">📍 ?</span>`
+          : h.km != null && !(h.why || []).some(w => w.kind === "place") ? ` · <span title="${esc(
+            h.located === "guessed" ? `No GPS: placed where a photo taken within 3 hours was (from ${state.near?.label || ""})`
+                                    : `from ${state.near?.label || ""}`)}">📍 ${kmText(h.km)}${h.located === "guessed" ? "?" : ""}</span>` : ""}</div>
+        ${(h.why || []).length ? `<div class="why">${hintsHtml(h.why)}</div>`
+          : h.text ? `<div class="snippet">${highlight(h.text, state.query)}</div>` : ""}
+      </div>
+    </div>`;
+}
+function render() {
+  $("#grid").innerHTML = state.hits.map(card).join("");
+  const n = state.hits.length;
+  $("#hiddenBox").style.display = state.hidden.length ? "block" : "none";
+  $("#hiddenSum").textContent = `${state.hiddenTotal} photo(s) hidden by NOT` +
+    (state.hiddenTotal > state.hidden.length ? ` (best ${state.hidden.length} shown)` : "");
+  $("#hiddenGrid").innerHTML = state.hidden.map((h, j) => card(h, n + j)).join("");
+  $("#empty").style.display = state.hits.length ? "none" : "block";
+  if (!state.hits.length) $("#empty").textContent = "No results.";
+  $("#more").style.display = state.hits.length >= state.k ? "block" : "none";
+}
+for (const g of [$("#grid"), $("#hiddenGrid")]) {
+  g.addEventListener("click", e => { const c = e.target.closest(".card"); if (c) openDetail(+c.dataset.i); });
+  g.addEventListener("keydown", e => { const c = e.target.closest(".card"); if (c && e.key === "Enter") openDetail(+c.dataset.i); });
+}
+$("#more").onclick = () => { state.k += 60; load(); };
+$("#go").onclick = () => runSearch();
+$("#q").addEventListener("keydown", e => { if (e.key === "Enter") runSearch(); });
+
+// ---- detail ---------------------------------------------------------------
+async function openDetail(i) {
+  state.index = i;
+  const h = shown()[i];
+  $("#detail").classList.add("open");
+  $("#big").src = `/thumbs/${h.id}`;           // instant low-res, then the preview
+  const pre = new Image();
+  pre.onload = () => { if (state.index === i) $("#big").src = pre.src; };
+  pre.src = `/preview/${h.id}`;
+  $("#prev").disabled = i <= 0; $("#next").disabled = i >= shown().length - 1;
+  $("#side").innerHTML = `<h2>${esc(h.name)}</h2><div class="sub">Loading…</div>`;
+  try { renderSide(await api(`/api/photos/${h.id}`), h); }
+  catch (e) { $("#side").innerHTML = `<h2>${esc(h.name)}</h2><div class="sub">Error: ${esc(e.message)}</div>`; }
+}
+function renderSide(p, h = {}) {
+  const dims = p.width ? `${p.width}×${p.height}` : "";
+  const size = p.size ? `${(p.size / 1e6).toFixed(1)} MB` : "";
+  const offline = p.root_status !== "online"
+    ? `<div class="warnbox">Library “${esc(p.root)}” is ${esc(p.root_status)}: showing the thumbnail only.</div>` : "";
+  const missing = p.missing_since ? `<div class="warnbox">This file was not found in the last scan.</div>` : "";
+  $("#side").innerHTML = `
+    <h2>${esc(p.name)}</h2>
+    <div class="sub">${esc(p.root)}/${esc(p.folder)}</div>
+    <div class="sub">${[p.taken_at ? p.taken_at + (p.date_source === "filename" ? " (from file name)" : "") : "no date",
+                         dims, size].filter(Boolean).map(esc).join(" · ")}</div>
+    ${(h.why || []).length ? `<div class="sub why" style="white-space:normal">Matched: ${hintsHtml(h.why)}</div>` : ""}
+    <div id="faceList"></div>
+    ${p.event ? `<div class="sub">🗓 <a href="#" id="openEvent" title="All photos of this event">${esc(p.event.label)}</a>${
+      p.event.trip ? ` · 🧳 <a href="#" id="openTrip" title="All photos of this trip">${esc(p.event.trip.label)}</a>` : ""}${
+      state.refine.events.length && !p.event.first ? ` · <button class="linkish" id="splitEvent"
+        title="This photo and the ones after it become an event of their own">Start a new event here</button>` : ""}</div>` : ""}
+    ${(p.themes || []).length ? `<div class="sub" title="A guess from the picture">🏷 Seems to show: ${
+      p.themes.map(t => esc(t.label)).join(", ")}</div>` : ""}
+    ${placeHtml(p)}${h.km != null && state.near ? `<div class="sub">${kmText(h.km)} from ${esc(state.near.label)}</div>` : ""}${cameraHtml(p)}
+    ${offline}${missing}
+    <div class="row">
+      <button id="simBtn">Similar photos</button>
+      <a href="/original/${p.id}" target="_blank" rel="noopener"><button>Open original</button></a>
+    </div>
+    <h3>Tags</h3>
+    <div class="chips" id="chips">${p.tags.map(t => `
+      <span class="chip" title="${esc(t.kind)}${t.author ? " · " + esc(t.author) : ""}">${esc(t.value)}
+        ${t.kind !== "keyword" ? `<small>${esc(t.kind)}</small>` : ""}
+        <button data-tag="${esc(t.id)}" title="Remove">×</button></span>`).join("") || '<span class="sub">No tags yet</span>'}
+    </div>
+    <form class="tagform" id="tagForm">
+      <select id="tagKind"><option value="keyword">keyword</option><option value="person">person</option><option value="sail">sail no.</option></select>
+      <input id="tagValue" placeholder="Add a tag" autocomplete="off">
+      <button>Add</button>
+    </form>
+    <h3>Caption</h3>
+    <textarea id="caption" placeholder="Describe this photo">${esc(p.caption || "")}</textarea>
+    <div class="row"><button id="saveCaption">Save caption</button><span class="sub" id="capMsg"></span></div>
+    <h3>Text found in photo${p.ocr_engine ? "" : " (not processed)"}</h3>
+    <div class="ocr">${p.ocr_lines.length ? p.ocr_lines.map(l => `<div>${esc(l[0])}</div>`).join("") : "None"}</div>
+    ${p.duplicates.length ? `<h3>Same photo also at</h3><div class="ocr">${p.duplicates.map(d => `<div>${esc(d)}</div>`).join("")}</div>` : ""}
+    <h3>File</h3><div class="sub">${esc(p.path)}</div>`;
+  $("#simBtn").onclick = () => runSimilar(p.id, p.name);
+  const browseEvent = id => { closeDetail(); $("#q").value = ""; state.refine = { ...noRefine(), events: [id] };
+                              state.k = 60; runSearch(true, true); };
+  if ($("#openEvent")) $("#openEvent").onclick = e => { e.preventDefault(); browseEvent(p.event.id); };
+  if ($("#openTrip")) $("#openTrip").onclick = e => { e.preventDefault(); browseEvent(p.event.trip.id); };
+  if ($("#splitEvent")) $("#splitEvent").onclick = async () => {
+    try {
+      const r = await api("/api/events/split", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                  body: JSON.stringify({ image_id: p.id }) });
+      $("#splitEvent").replaceWith(Object.assign(document.createElement("span"), { textContent: `split: now “${r.after.label}”` }));
+      state.refine.events = state.refine.events.map(x => x === p.event.id ? r.before.id : x);
+      if (!state.refine.events.includes(r.after.id) && !state.refine.events.some(x => x.startsWith("t")))
+        state.refine.events.push(r.after.id);
+      pushSearchState(); load();
+    } catch (err) { alert(err.message); }
+  };
+  loadFaces(p.id);
+  if ($("#sameCamera")) $("#sameCamera").onclick = () => {
+    $("#q").value = `camera:"${p.camera}"`; closeDetail(); runSearch();
+  };
+  $("#chips").onclick = async e => {
+    const id = e.target.dataset && e.target.dataset.tag;
+    if (!id) return;
+    await api(`/api/tags/${id}`, { method: "DELETE" });
+    renderSide(await api(`/api/photos/${p.id}`), shown()[state.index]);
+  };
+  $("#tagForm").onsubmit = async e => {
+    e.preventDefault();
+    const value = $("#tagValue").value.trim();
+    if (!value) return;
+    await api(`/api/photos/${p.id}/tags`, { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ value, kind: $("#tagKind").value }) });
+    renderSide(await api(`/api/photos/${p.id}`), shown()[state.index]);
+    $("#tagValue").focus();
+  };
+  $("#saveCaption").onclick = async () => {
+    await api(`/api/photos/${p.id}/caption`, { method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: $("#caption").value }) });
+    $("#capMsg").textContent = "Saved";
+    setTimeout(() => { const m = $("#capMsg"); if (m) m.textContent = ""; }, 1500);
+  };
+}
+function closeDetail() {
+  $("#detail").classList.remove("open"); state.index = -1; $("#big").removeAttribute("src"); $("#boxes").innerHTML = "";
+}
+
+// ---- faces in the photo view: who they are, confirm or name them ---------------------------
+let personNames = null;
+let personNotes = {};   // person id -> the owner's note (shown on hover)
+api("/api/people").then(d => { personNotes = Object.fromEntries(d.people.filter(p => p.note).map(p => [p.id, p.note])); })
+  .catch(() => {});
+async function namesList() {
+  if (!personNames) personNames = (await api("/api/people")).people.map(p => p.name);
+  return personNames;
+}
+async function loadFaces(imageId) {
+  $("#boxes").innerHTML = "";
+  let d;
+  try { d = await api(`/api/photos/${imageId}/faces`); } catch { return; }
+  if (shown()[state.index]?.id !== imageId || !$("#faceList")) return;  // moved on meanwhile
+  const faces = d.faces.filter(f => f.status !== "notface");
+  $("#boxes").innerHTML = faces.map(f => `<div class="fbox" data-face="${f.id}" style="left:${f.box[0] * 100}%;top:${
+    f.box[1] * 100}%;width:${f.box[2] * 100}%;height:${f.box[3] * 100}%"><span>${esc(faceLabel(f))}</span></div>`).join("");
+  if (!faces.length) { $("#faceList").innerHTML = ""; return; }
+  const names = await namesList();
+  $("#faceList").innerHTML = `<h3>People in this photo</h3>
+    <datalist id="personNames">${names.map(n => `<option value="${esc(n)}">`).join("")}</datalist>
+    ${faces.map(f => `<div class="facerow" data-face="${f.id}">
+      <img src="/faces/crop/${f.id}" alt="" loading="lazy">
+      <div class="who">${faceWho(f)}<div class="acts">${faceActs(f)}</div></div></div>`).join("")}`;
+  $("#faceList").querySelectorAll(".facerow").forEach(row => {
+    const box = $(`#boxes [data-face="${row.dataset.face}"]`);
+    row.onmouseenter = () => box && box.classList.add("hot");
+    row.onmouseleave = () => box && box.classList.remove("hot");
+  });
+  $("#faceList").onclick = e => faceAction(e, imageId, faces);
+  $("#faceList").onkeydown = e => {
+    if (e.key === "Enter" && e.target.matches("input[data-name]")) {
+      e.preventDefault();
+      faceAction({ target: e.target.parentElement.querySelector("[data-act=name]") }, imageId, faces);
+    }
+  };
+}
+function faceLabel(f) {
+  if (f.status === "named") return f.name;
+  if (f.status === "stranger") return "stranger";
+  return f.suggest ? `${f.suggest.name}?` : "?";
+}
+function faceWho(f) {
+  if (f.status === "named") return `<a href="/people#person=${f.person_id}"${f.note ? ` title="${esc(f.note)}"` : ""}>${esc(f.name)}</a>${
+    f.note ? ` <span class="k">${esc(f.note)}</span>` : ""}`;
+  if (f.status === "stranger") return `<span class="sub">Stranger</span>`;
+  if (f.suggest) return `${esc(f.suggest.name)}? <span class="k" title="similarity to their named faces">${
+    f.suggest.probable ? "probably" : "maybe"} (${f.suggest.sim.toFixed(2)})</span>`;
+  return `<span class="sub">Not named${f.px && f.px < 40 ? " (small)" : ""}</span>`;
+}
+function faceActs(f) {
+  const nameIt = `<input data-name list="personNames" placeholder="${f.status === "named" ? "Someone else" : "Name"}" autocomplete="off">
+    <button data-act="name">Name</button>`;
+  if (f.status === "named") return `<button data-act="clear" title="Not ${esc(f.name)}: becomes unnamed">Not ${esc(f.name)}</button>`;
+  if (f.status === "stranger") return `<button data-act="clear">Undo</button>`;
+  const yes = f.suggest ? `<button data-act="yes" class="primary">✓ ${esc(f.suggest.name)}</button>
+    <button data-act="no" title="Not ${esc(f.suggest.name)}">✗</button>` : "";
+  return `${yes}${nameIt}<button data-act="stranger" title="Someone you don't know or won't name">Stranger</button>
+    <button data-act="notface">Not a face</button>`;
+}
+async function faceAction(e, imageId, faces) {
+  const btn = e.target.closest("button[data-act]");
+  if (!btn) return;
+  const row = btn.closest(".facerow"), f = faces.find(x => x.id === +row.dataset.face);
+  const label = body => api("/api/people/label", { method: "POST", headers: { "Content-Type": "application/json" },
+                                                    body: JSON.stringify({ face_ids: [f.id], ...body }) });
+  try {
+    switch (btn.dataset.act) {
+      case "yes": await label({ status: "named", name: f.suggest.name }); break;
+      case "no":
+        await api("/api/people/reject", { method: "POST", headers: { "Content-Type": "application/json" },
+                                          body: JSON.stringify({ face_ids: [f.id], person_id: f.suggest.id }) });
+        break;
+      case "name": {
+        const name = row.querySelector("input[data-name]").value.trim();
+        if (!name) { row.querySelector("input[data-name]").focus(); return; }
+        if (!personNames.some(n => n.toLowerCase() === name.toLowerCase())
+            && !confirm(`“${name}” is a new name. Add this person?`)) return;
+        await label({ status: "named", name });
+        personNames = null;
+        break;
+      }
+      case "stranger": await label({ status: "stranger" }); break;
+      case "notface": await label({ status: "notface" }); break;
+      case "clear": await label({ status: "clear" }); break;
+    }
+  } catch (err) { alert(err.message); return; }
+  loadFaces(imageId);
+}
+$("#close").onclick = closeDetail;
+$("#prev").onclick = () => state.index > 0 && openDetail(state.index - 1);
+$("#next").onclick = () => state.index < shown().length - 1 && openDetail(state.index + 1);
+document.addEventListener("keydown", e => {
+  if (!$("#detail").classList.contains("open")) return;
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
+  if (e.key === "Escape") closeDetail();
+  if (e.key === "ArrowLeft") $("#prev").click();
+  if (e.key === "ArrowRight") $("#next").click();
+});
+
+// ---- status -----------------------------------------------------------------
+async function refreshStatus() {
+  try {
+    const s = await api("/api/status");
+    const offline = s.roots.filter(r => r.status === "offline");
+    const pending = (s.jobs.pending || 0) + (s.jobs.running || 0);
+    let cls = "ok", text = `${s.images.toLocaleString()} photos`;
+    if (!s.model_ready) { cls = s.model_error ? "bad" : "busy"; text = s.model_error ? "model error" : "loading model…"; }
+    else if (offline.length) { cls = "bad"; text += ` · ${offline.length} offline`; }
+    else if (pending) { cls = "busy"; text += ` · indexing ${pending}`; }
+    else if (s.phase === "scanning" || s.phase === "indexing") { cls = "busy"; text += " · checking folders…"; }
+    else if (s.phase === "finding faces") { cls = "busy"; text += ` · finding faces (${s.faces.pending} to go)`; }
+    $("#statusPill .dot").className = "dot " + cls;
+    $("#statusText").textContent = text;
+    $("#statusPanel").innerHTML = `
+      <div><b>Indexer:</b> ${esc(s.phase)}${s.detail ? " – " + esc(s.detail) : ""}</div>
+      <div class="sub">Model ${esc(s.model)} · last scan ${esc(fmtTime(s.last_scan_at))}</div>
+      ${s.model_error ? `<div class="warnbox">${esc(s.model_error)}</div>` : ""}
+      ${s.last_error ? `<div class="warnbox">Last error: ${esc(s.last_error)}</div>` : ""}
+      <table>${s.roots.map(r => `<tr>
+        <td><span class="dot ${r.status === "online" ? "ok" : r.status === "offline" ? "bad" : ""}"></span></td>
+        <td><b>${esc(r.name)}</b> <span class="sub">${r.files ?? "?"} files · ${esc(fmtTime(r.last_scan_at))}</span>
+            <div class="path">${esc(r.path)}</div>${r.detail ? `<div class="path">${esc(r.detail)}</div>` : ""}</td></tr>`).join("")}
+      </table>
+      ${(s.root_events || []).length ? `<div class="sub" style="margin-top:8px"><b>Recent changes:</b>
+        ${s.root_events.map(e => `<div>${esc(fmtTime(e.at))} · ${esc(e.root)} ${e.status === "online" ? "back online" : "went offline"}${
+          e.detail ? ` – ${esc(e.detail)}` : ""}</div>`).join("")}</div>` : ""}
+      <div class="sub" style="margin-top:8px">Queue: ${s.jobs.pending || 0} pending, ${s.jobs.failed || 0} failed ·
+        ${s.ocr_with_text} photos with text · ${s.with_gps} with location · ${s.tags} tags${s.missing ? ` · ${s.missing} missing from disk` : ""}
+        ${s.meta_pending ? ` · reading metadata of ${s.meta_pending}` : ""}</div>
+      ${s.places_error ? `<div class="warnbox">${esc(s.places_error)}</div>` : ""}
+      ${s.faces?.enabled ? `<div class="sub">Faces: ${s.faces.faces} found in ${s.faces.with_faces} of ${s.faces.scanned} photos looked at${
+        s.faces.pending ? ` · ${s.faces.pending} photos to go` : ""}</div>` : ""}
+      ${s.faces?.error ? `<div class="warnbox">${esc(s.faces.error)}</div>` : ""}
+      ${s.can_manage ? `<div class="sub" style="margin-top:6px"><label title="Face data stays on this computer. To delete it all: photo-embed faces forget --yes">
+        <input type="checkbox" id="facesOn" ${s.faces?.enabled ? "checked" : ""} ${s.faces?.installed ? "" : "disabled"}>
+        Find faces in photos</label>${s.faces?.installed ? "" : " <span class=\"k\">(not installed: <code>uv sync --extra faces</code>)</span>"}</div>
+        <div class="sub"><label title="Optimist sails show the country code mirrored through the sail; OCR often reads both as one word (MITFIN). With this on, FIN also matches those.">
+        <input type="checkbox" id="sailCodes" ${s.settings?.sail_codes ? "checked" : ""}>
+        Sailing photos: read country codes seen through the sail (FIN ~ MITFIN)</label></div>` : ""}
+      ${s.with_gps ? `<div class="sub" style="margin-top:6px">Place names: <a href="https://www.geonames.org" target="_blank" rel="noopener noreferrer">GeoNames</a> (CC BY 4.0), looked up on this computer.</div>` : ""}
+      ${s.failed.length ? `<div class="path" style="margin-top:6px">${s.failed.map(f => esc(`${f.root}/${f.path}: ${f.error}`)).join("<br>")}</div>` : ""}
+      <div class="row"><button id="rescan">Rescan now</button>
+        ${s.can_manage ? '<button id="manage">Manage folders…</button>' : ""}</div>`;
+    $("#rescan").onclick = async () => { await api("/api/rescan", { method: "POST" }); refreshStatus(); };
+    if ($("#sailCodes")) $("#sailCodes").onchange = async e => {
+      try {
+        await api("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" },
+                                     body: JSON.stringify({ sail_codes: e.target.checked }) });
+      } catch (err) { alert(err.message); }
+      refreshStatus();
+    };
+    if ($("#facesOn")) $("#facesOn").onchange = async e => {
+      const on = e.target.checked;
+      const ok = on ? confirm("Find faces in all photos, in the background?\n\nFace data stays on this computer. " +
+          "The model (InsightFace buffalo_l, ~280 MB) is downloaded on first use; its pretrained models are for " +
+          "non-commercial use only.")
+        : confirm("Stop finding faces? What was found so far is kept.");
+      if (!ok) { e.target.checked = !on; return; }
+      try {
+        await api("/api/faces", { method: "POST", headers: { "Content-Type": "application/json" },
+                                  body: JSON.stringify({ enabled: on }) });
+      } catch (err) { alert(err.message); }
+      refreshStatus();
+    };
+    if (s.can_manage) $("#manage").onclick = () => { $("#statusPanel").classList.remove("open"); openLibrary(); };
+    $("#libBtn").style.display = s.can_manage ? "" : "none";
+    $("#peopleBtn").style.display = s.faces?.enabled || s.faces?.faces ? "" : "none";
+    if (!s.roots.length && s.can_manage && !state.mode) {
+      $("#empty").innerHTML = `No photo folders yet. <button class="primary" id="firstFolder">Add a folder</button>`;
+      $("#firstFolder").onclick = () => { openLibrary(); showRootForm(); };
+    }
+  } catch (e) {
+    $("#statusPill .dot").className = "dot bad";
+    $("#statusText").textContent = "server unreachable";
+  }
+}
+$("#statusPill").onclick = () => $("#statusPanel").classList.toggle("open");
+$("#statusPill").onkeydown = e => { if (e.key === "Enter") $("#statusPanel").classList.toggle("open"); };
+document.addEventListener("click", e => {
+  if (!e.target.closest("#statusPanel") && !e.target.closest("#statusPill")) $("#statusPanel").classList.remove("open");
+});
+refreshStatus();
+setInterval(refreshStatus, 5000);
+
+// ---- library folders -------------------------------------------------------------
+const lib = { data: null, timer: null, form: null };
+const post = (url, body) => api(url, { method: "POST", headers: { "Content-Type": "application/json" },
+                                       body: JSON.stringify(body || {}) });
+function plural(n, word) { return `${(n || 0).toLocaleString()} ${word}${n === 1 ? "" : "s"}`; }
+
+function openLibrary() {
+  $("#library").classList.add("open");
+  loadLibrary();
+  clearInterval(lib.timer);
+  lib.timer = setInterval(loadLibrary, 3000);
+}
+function closeLibrary() {
+  $("#library").classList.remove("open");
+  clearInterval(lib.timer);
+  lib.form = null; $("#rootForm").innerHTML = "";
+  refreshStatus();
+}
+async function loadLibrary() {
+  try { lib.data = await api("/api/library"); renderLibrary(); }
+  catch (e) { $("#rootList").innerHTML = `<div class="warnbox">${esc(e.message)}</div>`; }
+}
+function rootState(r) {
+  if (r.paused) return ["", "paused"];
+  if (r.status === "offline") return ["bad", "offline"];
+  if (r.queued) return ["busy", `indexing · ${plural(r.queued, "photo")} to go`];
+  if (r.status === "online") return ["ok", "up to date"];
+  return ["", "waiting for first scan"];
+}
+function renderLibrary() {
+  const d = lib.data;
+  $("#libPhase").textContent = d.phase && d.phase !== "idle" ? `${d.phase}${d.detail ? " – " + d.detail : ""}` : "";
+  const live = d.roots.filter(r => !r.removed_at), removed = d.roots.filter(r => r.removed_at);
+  $("#rootList").innerHTML = live.length ? live.map(r => {
+    const [cls, label] = rootState(r);
+    const facts = [plural(r.photos, "photo"), label, r.last_scan_at ? `scanned ${fmtTime(r.last_scan_at)}` : null,
+                   r.missing ? `${r.missing} missing from disk` : null, r.failed ? `${r.failed} failed` : null].filter(Boolean);
+    return `<div class="lroot" data-id="${r.id}">
+      <span class="dot ${cls}"></span>
+      <div><b>${esc(r.name)}</b> <span class="sub">${facts.map(esc).join(" · ")}</span>
+        <div class="path">${esc(r.path)}</div>
+        ${r.skip_dirs ? `<div class="path">Skipping: ${esc(r.skip_dirs.split("\n").join(", "))}</div>` : ""}</div>
+      <div class="acts">
+        <button data-act="edit">Edit</button>
+        <button data-act="${r.paused ? "resume" : "pause"}">${r.paused ? "Resume" : "Pause"}</button>
+        <button data-act="remove" class="danger">Remove</button></div>
+      ${r.status === "offline" && !r.paused ? `<div class="msg bad-text">${esc(r.detail || "offline")} – its ${plural(r.photos, "photo")} stay searchable; the thumbnails are kept.</div>` : ""}
+    </div>`;
+  }).join("") : `<div class="sub" style="padding:14px 0">No folders yet: add one to start.</div>`;
+  $("#removedList").innerHTML = removed.length ? `<h3>Removed</h3>
+    <div class="sub">Hidden from search. Their index data is kept for ${d.purge_days} days, so restoring needs no re-analysis.</div>` +
+    removed.map(r => {
+      const days = Math.max(0, Math.ceil((r.purge_at * 1000 - Date.now()) / 86400000));
+      return `<div class="lroot" data-id="${r.id}"><span class="dot"></span>
+        <div><b>${esc(r.name)}</b> <span class="sub">${plural(r.photos, "photo")} · deleted in ${plural(days, "day")}</span>
+          <div class="path">${esc(r.path)}</div></div>
+        <div class="acts"><button data-act="restore">Restore</button><button data-act="purge" class="danger">Delete now</button></div></div>`;
+    }).join("") : "";
+}
+async function rootAction(e) {
+  const btn = e.target.closest("button[data-act]");
+  if (!btn) return;
+  const id = +btn.closest(".lroot").dataset.id;
+  const r = lib.data.roots.find(x => x.id === id);
+  const act = btn.dataset.act;
+  try {
+    if (act === "edit") return showRootForm(r);
+    if (act === "pause" || act === "resume")
+      await api(`/api/library/roots/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" },
+                                              body: JSON.stringify({ paused: act === "pause" }) });
+    if (act === "remove") {
+      if (!confirm(`Remove “${r.name}” from the library?\n\nIts ${plural(r.photos, "photo")} disappear from search. ` +
+                   `The index data is kept for ${lib.data.purge_days} days, so you can restore it.\n` +
+                   `The photo files themselves are never touched.`)) return;
+      await post(`/api/library/roots/${id}/remove`, { now: false });
+    }
+    if (act === "restore") await post(`/api/library/roots/${id}/restore`);
+    if (act === "purge") {
+      if (!confirm(`Delete the index data of “${r.name}” now?\n\nThis can't be undone: adding the folder again ` +
+                   `means analysing its ${plural(r.photos, "photo")} again. The photo files are not touched.`)) return;
+      await post(`/api/library/roots/${id}/remove`, { now: true });
+    }
+    loadLibrary();
+  } catch (err) { alert(err.message); }
+}
+
+// add / edit form
+function showRootForm(root = null) {
+  lib.form = { root, checked: null, browsing: false, listing: null };
+  const r = root || {};
+  $("#rootForm").innerHTML = `<div class="form">
+    <b>${root ? `Edit “${esc(r.name)}”` : "Add a photo folder"}</b>
+    <label for="fPath">Folder</label>
+    <div class="pathrow">
+      <input type="text" id="fPath" value="${esc(r.path || "")}" placeholder="the folder’s path, or Browse" autocomplete="off" spellcheck="false">
+      ${lib.data && lib.data.native_picker ? '<button id="fChoose" title="Opens the macOS folder dialog">Choose…</button>' : ""}
+      <button id="fBrowse">Browse</button>
+    </div>
+    <div id="browser"></div>
+    <div id="checkMsg"></div>
+    <label for="fName">Name</label>
+    <input type="text" id="fName" value="${esc(r.name || "")}" placeholder="shown in search results" autocomplete="off">
+    <label for="fSkip">Leave out these folders (one per line: a name like <i>Screenshots</i>, or a path inside the folder like <i>2019/private</i>)</label>
+    <textarea id="fSkip">${esc(r.skip_dirs || "")}</textarea>
+    ${root ? '<div class="sub" style="margin-top:6px">Changing the folder keeps all analysis as long as the same files are at the new location (e.g. a renamed drive or share).</div>' : ""}
+    <div class="formbtns"><button class="primary" id="fSave">${root ? "Save" : "Add folder"}</button><button id="fCancel">Cancel</button></div>
+  </div>`;
+  const pathEl = $("#fPath");
+  let t;
+  pathEl.oninput = () => { clearTimeout(t); t = setTimeout(checkPath, 400); };
+  $("#fSkip").oninput = () => { clearTimeout(t); t = setTimeout(checkPath, 600); };
+  $("#fBrowse").onclick = () => lib.form.browsing ? closeBrowser() : browse(pathEl.value.trim() || "~");
+  if ($("#fChoose")) $("#fChoose").onclick = chooseNative;
+  $("#fName").oninput = () => { $("#fName").dataset.auto = "0"; };
+  $("#fCancel").onclick = () => { lib.form = null; $("#rootForm").innerHTML = ""; };
+  $("#fSave").onclick = saveRoot;
+  if (root) checkPath(); else pathEl.focus();
+}
+async function chooseNative() {
+  const b = $("#fChoose");
+  b.disabled = true; b.textContent = "Waiting for the dialog…";
+  try {
+    const res = await post("/api/fs/choose");
+    if (!res.cancelled) { $("#fPath").value = res.path; closeBrowser(); checkPath(); }
+  } catch (e) { $("#checkMsg").innerHTML = `<span class="bad-text">${esc(e.message)}</span>`; }
+  finally { if ($("#fChoose")) { b.disabled = false; b.textContent = "Choose…"; } }
+}
+async function checkPath() {
+  const f = lib.form, path = $("#fPath").value.trim();
+  if (!f) return;
+  if (!path) { $("#checkMsg").textContent = ""; f.checked = null; return; }
+  if (f.root && path === f.root.path && $("#fSkip").value === (f.root.skip_dirs || "")) {
+    $("#checkMsg").innerHTML = ""; f.checked = { ok: true, path }; return;
+  }
+  $("#checkMsg").innerHTML = `<span class="sub">Checking…</span>`;
+  const q = new URLSearchParams({ path, skip_dirs: $("#fSkip").value });
+  if (f.root) q.set("root_id", f.root.id);
+  try {
+    const c = await api(`/api/fs/check?${q}`);
+    if (lib.form !== f || $("#fPath").value.trim() !== path) return;  // superseded
+    f.checked = c;
+    if (!c.ok) {
+      $("#checkMsg").innerHTML = `<span class="bad-text">✕ ${esc(c.error)}</span>` +
+        (c.restorable ? ` <button class="linkish" id="doRestore">Restore it</button>` : "");
+      if (c.restorable) $("#doRestore").onclick = async () => {
+        await post(`/api/library/roots/${c.restorable}/restore`); lib.form = null; $("#rootForm").innerHTML = ""; loadLibrary(); };
+      return;
+    }
+    const n = c.preview.images;
+    const count = n === 0 ? "no photos found yet" : `${c.preview.complete ? "" : "at least "}${plural(n, "photo")} found`;
+    $("#checkMsg").innerHTML = `<span class="${n ? "ok-text" : "warn-text"}">✓ ${esc(count)}</span>` +
+      (c.warning ? ` <span class="warn-text">· ${esc(c.warning)}</span>` : "");
+    if (!f.root && !$("#fName").value.trim() || $("#fName").dataset.auto === "1") {
+      $("#fName").value = c.suggested_name; $("#fName").dataset.auto = "1";
+    }
+  } catch (e) { $("#checkMsg").innerHTML = `<span class="bad-text">${esc(e.message)}</span>`; }
+}
+async function saveRoot() {
+  const f = lib.form;
+  const body = { path: $("#fPath").value.trim(), name: $("#fName").value.trim(), skip_dirs: $("#fSkip").value };
+  $("#fSave").disabled = true;
+  try {
+    if (f.root) await api(`/api/library/roots/${f.root.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" },
+                                                                body: JSON.stringify(body) });
+    else await post("/api/library/roots", body);
+    lib.form = null; $("#rootForm").innerHTML = "";
+    loadLibrary();
+  } catch (e) {
+    $("#checkMsg").innerHTML = `<span class="bad-text">✕ ${esc(e.message)}</span>`;
+    $("#fSave").disabled = false;
+  }
+}
+function closeBrowser() { lib.form.browsing = false; $("#browser").innerHTML = ""; $("#fBrowse").textContent = "Browse"; }
+async function browse(path) {
+  const f = lib.form;
+  let L;
+  try { L = await api(`/api/fs/list?path=${encodeURIComponent(path)}`); }
+  catch (e) {
+    if (path !== "~") return browse("~");
+    $("#browser").innerHTML = `<div class="warnbox">${esc(e.message)}</div>`; return;
+  }
+  f.browsing = true; f.listing = L; $("#fBrowse").textContent = "Hide browser";
+  const parts = L.path.split("/").filter(Boolean);
+  const crumbs = `<button data-path="/" title="Top level">/</button> ` + parts.map((p, i) =>
+    `<button data-path="${esc("/" + parts.slice(0, i + 1).join("/"))}">${esc(p)}</button>`).join(" / ");
+  $("#browser").innerHTML = `<div class="browser">
+    <div class="shortcuts">${L.shortcuts.map(s => `<button data-path="${esc(s.path)}" title="${esc(s.path)}">${esc(s.name)}</button>`).join("")}</div>
+    <div class="crumbs">${crumbs}</div>
+    <ul>${L.parent ? `<li data-path="${esc(L.parent)}">↩ ..</li>` : ""}${L.dirs.map(d =>
+      `<li data-path="${esc(d.path)}">📁 ${esc(d.name)}</li>`).join("") || '<li class="sub" style="cursor:default">No sub-folders</li>'}</ul>
+    <div class="foot"><span class="sub">${L.images_here ? plural(L.images_here, "photo") + " directly in this folder" : ""}</span>
+      <button class="primary" id="useFolder">Use this folder</button></div></div>`;
+  $("#browser").querySelectorAll("[data-path]").forEach(el => el.onclick = () => browse(el.dataset.path));
+  $("#useFolder").onclick = () => { $("#fPath").value = L.path; closeBrowser(); checkPath(); };
+}
+$("#libBtn").onclick = openLibrary;
+$("#libClose").onclick = closeLibrary;
+$("#addRoot").onclick = () => showRootForm();
+$("#libRescan").onclick = async () => { await api("/api/rescan", { method: "POST" }); loadLibrary(); };
+$("#rootList").onclick = rootAction;
+$("#removedList").onclick = rootAction;
+$("#library").addEventListener("click", e => { if (e.target.id === "library") closeLibrary(); });
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && $("#library").classList.contains("open") && document.activeElement.tagName !== "TEXTAREA") closeLibrary();
+});
+
+// ---- history (back/forward) -------------------------------------------------------
+function fromHash() {
+  const params = new URLSearchParams(location.hash.slice(1));
+  if (params.get("q") || params.get("r")) {
+    $("#q").value = params.get("q") || ""; $("#lang").value = params.get("lang") || localStorage.getItem("lang") || "auto";
+    state.dates = params.get("dates") !== "0";
+    state.probable = params.get("probable") === "1";
+    state.unlocated = params.get("unlocated") === "1";
+    try { state.refine = { ...noRefine(), ...JSON.parse(params.get("r") || "{}") }; } catch { state.refine = noRefine(); }
+    runSearch(false, true);
+  } else if (params.get("similar")) {
+    Object.assign(state, { mode: "similar", similarTo: { id: +params.get("similar"), name: "photo" }, k: 60 });
+    load();
+  } else {
+    $("#q").value = "";
+    showStart();
+  }
+}
+window.addEventListener("popstate", fromHash);
+fromHash();
+</script>
+</body>
+</html>
