@@ -13,8 +13,8 @@ root from SMB to NFS) cost one read + hash and no model work at all.
 
 from __future__ import annotations
 
-import fcntl
 import os
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -64,7 +64,8 @@ class IndexStats:
 
 
 class IndexerLock:
-    """Only one process indexes a data dir at a time (server or CLI)."""
+    """Only one process indexes a data dir at a time (server or CLI). Held while the process lives:
+    the system lets go of it if the process dies."""
 
     def __init__(self, data_dir: Path):
         self.path = Path(data_dir) / "indexer.lock"
@@ -73,18 +74,38 @@ class IndexerLock:
     def acquire(self) -> bool:
         self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644)
         try:
-            fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _lock(self.fd)
             return True
-        except BlockingIOError:
+        except OSError:   # held by another process (BlockingIOError; PermissionError on Windows)
             os.close(self.fd)
             self.fd = None
             return False
 
     def release(self) -> None:
         if self.fd is not None:
-            fcntl.flock(self.fd, fcntl.LOCK_UN)
+            _unlock(self.fd)
             os.close(self.fd)
             self.fd = None
+
+
+if sys.platform == "win32":
+    import msvcrt
+
+    def _lock(fd: int) -> None:
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)   # the first byte; raises if another holds it
+
+    def _unlock(fd: int) -> None:
+        os.lseek(fd, 0, os.SEEK_SET)
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+else:
+    import fcntl
+
+    def _lock(fd: int) -> None:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def _unlock(fd: int) -> None:
+        fcntl.flock(fd, fcntl.LOCK_UN)
 
 
 class Indexer:

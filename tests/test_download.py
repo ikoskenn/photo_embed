@@ -64,3 +64,28 @@ def test_model_import_failure_is_reported(tmp_path, monkeypatch):
                 break
             time.sleep(0.05)
     assert "photo_embed.embedder" in s["model_error"] and s["phase"] == "error"
+
+
+def test_indexer_start_failure_is_reported(tmp_path, monkeypatch):
+    """A part of the indexer failing to start (seen on Windows) shows as an error, not "idle" forever."""
+    import sys
+    import time
+    import types
+
+    from starlette.testclient import TestClient
+
+    from photo_embed.server import ServerConfig, create_app
+
+    fake = types.ModuleType("photo_embed.embedder")
+    fake.Embedder = lambda *a, **k: types.SimpleNamespace(key="m/p")
+    monkeypatch.setitem(sys.modules, "photo_embed.embedder", fake)
+    monkeypatch.setitem(sys.modules, "photo_embed.metadata", None)   # its import fails
+    monkeypatch.setattr(download, "weights_cached", lambda repo: True)
+    app = create_app(ServerConfig(data_dir=tmp_path, model="m", pretrained="p", use_ocr=False))
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 5000)) as c:
+        for _ in range(100):
+            s = c.get("/api/status").json()
+            if s["phase"] == "error":
+                break
+            time.sleep(0.05)
+    assert s["model_ready"] and "the indexer failed to start" in s["last_error"] and "metadata" in s["last_error"]

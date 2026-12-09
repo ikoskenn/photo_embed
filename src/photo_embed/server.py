@@ -247,21 +247,27 @@ def create_app(cfg: ServerConfig) -> FastAPI:
             state.phase, state.detail = "idle", "indexing disabled"
             return
 
-        from . import ocr
-        from .indexer import Indexer, IndexerLock
-        from .library import scan_root
+        try:   # a failure here would end the thread silently: "idle", and folders never scanned
+            from . import ocr
+            from .indexer import Indexer, IndexerLock
+            from .library import scan_root
 
-        bg = Store(db_path)
-        bg.requeue_running()
-        ocr_engine = ocr.engine() if cfg.use_ocr else None
-        indexer = Indexer(holder["embedder"], use_ocr=ocr_engine is not None)
-        from .metadata import MetadataPasses
+            bg = Store(db_path)
+            bg.requeue_running()
+            ocr_engine = ocr.engine() if cfg.use_ocr else None
+            indexer = Indexer(holder["embedder"], use_ocr=ocr_engine is not None)
+            from .metadata import MetadataPasses
 
-        meta_passes = MetadataPasses(cfg.data_dir)
-        from .faces import FacePass
+            meta_passes = MetadataPasses(cfg.data_dir)
+            from .faces import FacePass
 
-        face_pass = FacePass(cfg.data_dir)
-        lock = IndexerLock(cfg.data_dir)
+            face_pass = FacePass(cfg.data_dir)
+            lock = IndexerLock(cfg.data_dir)
+        except Exception as e:  # pragma: no cover - surfaced in the UI
+            traceback.print_exc()
+            state.last_error = f"the indexer failed to start: {type(e).__name__}: {e}"
+            state.phase, state.detail = "error", "the indexer failed to start (see Last error)"
+            return
         next_scan = next_offline_check = 0.0
 
         def scan(root) -> None:
