@@ -85,27 +85,31 @@ function Install-PhotoEmbed {
         $env:Path = "$Bin;$env:Path"   # ...and here, when run as .\install.ps1 (the one-liner is its own PowerShell)
         $NewWindow = "To use the photo-embed command, open a new PowerShell window (this one doesn't know it yet)."
     }
-    # 5. the Microsoft Visual C++ runtime PyTorch needs: 14.40 or newer (older ones lack
-    #    libomp140.x86_64.dll; "Error loading ...\torch\lib\shm.dll or one of its dependencies").
-    #    Installing it asks for administrator approval once.
-    $Sys = Join-Path $env:WINDIR "System32"
-    function Test-VcRuntime {
-        $dll = Join-Path $Sys "msvcp140.dll"
-        if (-not (Test-Path $dll) -or -not (Test-Path (Join-Path $Sys "libomp140.x86_64.dll"))) { return $false }
-        $v = (Get-Item $dll).VersionInfo
-        return ($v.FileMajorPart -gt 14) -or ($v.FileMajorPart -eq 14 -and $v.FileMinorPart -ge 40)
+    # 5. the Microsoft Visual C++ runtime PyTorch needs (an old one: "Error loading ...\torch\lib\shm.dll
+    #    or one of its dependencies"). Asked of PyTorch itself: does it load? If not, the runtime is
+    #    installed (Windows asks for permission once) and it is tried again.
+    $Py = Join-Path $ToolDir "Scripts\python.exe"
+    function Test-Torch {
+        $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"   # its error output isn't ours
+        try { $out = & $Py -c "import torch" 2>&1 | Out-String; $ok = ($LASTEXITCODE -eq 0) }
+        finally { $ErrorActionPreference = $prev }
+        $script:TorchError = ($out -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -Last 1)
+        return $ok
     }
-    if (-not (Test-VcRuntime)) {
-        Say "Installing the Microsoft Visual C++ runtime that PyTorch needs (Windows asks for permission)"
+    Say "Checking that PyTorch loads"
+    if (-not (Test-Torch)) {
+        Say "PyTorch doesn't load ($TorchError)"
+        Say "Installing the Microsoft Visual C++ runtime it needs (Windows asks for permission)"
         $Redist = Join-Path $env:TEMP "vc_redist.x64.exe"
         try {
             Invoke-WebRequest -UseBasicParsing "https://aka.ms/vs/17/release/vc_redist.x64.exe" -OutFile $Redist
             $p = Start-Process $Redist -ArgumentList "/install", "/passive", "/norestart" -Verb RunAs -Wait -PassThru
             if ($p.ExitCode -notin 0, 1638, 3010) { Say "The runtime installer ended with code $($p.ExitCode)" }
         } catch { Say "Could not install it: $($_.Exception.Message)" }
-        if (-not (Test-VcRuntime)) {
-            Write-Error ("photo-embed needs the Microsoft Visual C++ runtime 14.40 or newer: install it from " +
-                         "https://aka.ms/vs/17/release/vc_redist.x64.exe and run this installer again")
+        if (-not (Test-Torch)) {
+            Write-Error ("PyTorch still doesn't load: $TorchError`n" +
+                         "If the runtime wasn't installed, install it from https://aka.ms/vs/17/release/vc_redist.x64.exe " +
+                         "and run this installer again.")
             return
         }
     }
