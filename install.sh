@@ -12,6 +12,8 @@
 #                              default: the latest release, else main
 #   PHOTO_EMBED_NO_SERVICE=1   install only: no background service, no browser
 #   PHOTO_EMBED_NO_BROWSER=1   don't open the browser
+#   PHOTO_EMBED_TORCH=cpu      the PyTorch build (uv's --torch-backend: cpu, auto, cu128, ...);
+#                              default: auto on a Mac or with an NVIDIA driver, else cpu
 set -eu
 
 REPO="ikoskenn/photo_embed"
@@ -69,11 +71,21 @@ if [ -d "$TOOL_DIR" ] && running; then
     while running && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
 fi
 
-# 4. photo-embed itself. --torch-backend auto: the CUDA build of PyTorch with an NVIDIA driver,
-#    else the (much smaller) CPU build; Apple silicon always uses its GPU.
-say "Installing photo-embed$EXTRA ($WHAT); the first install downloads about 1 GB"
-uv tool install --python 3.12 --torch-backend auto --force --reinstall-package photo-embed \
-    "photo-embed$EXTRA @ $SPEC"
+# 4. photo-embed itself, with the PyTorch build for this computer: on a Mac the usual one (Apple
+#    silicon uses its GPU); with an NVIDIA driver uv's choice (CUDA); else the much smaller CPU build.
+#    Not uv's choice everywhere: it picks the Intel GPU build ("xpu") for Intel graphics, which
+#    photo-embed doesn't use and which fails without Intel's GPU runtime.
+if [ -n "${PHOTO_EMBED_TORCH:-}" ]; then TORCH="$PHOTO_EMBED_TORCH"
+elif [ "$(uname -s)" = "Darwin" ] || command -v nvidia-smi >/dev/null 2>&1; then TORCH=auto
+else TORCH=cpu
+fi
+if [ "$TORCH" != "xpu" ] && ls -d "$TOOL_DIR"/lib/python*/site-packages/torch-*+xpu.dist-info >/dev/null 2>&1; then
+    say "Replacing the Intel GPU build of PyTorch that an earlier install chose"
+    uv tool uninstall photo-embed >/dev/null 2>&1 || true
+fi
+say "Installing photo-embed$EXTRA ($WHAT, PyTorch: $TORCH); the first install downloads about 1 GB"
+uv tool install --python 3.12 --torch-backend "$TORCH" --force \
+    --reinstall-package photo-embed --reinstall-package torch "photo-embed$EXTRA @ $SPEC"
 BIN="$(uv tool dir --bin)"
 PE="$BIN/photo-embed"
 [ -x "$PE" ] || fail "photo-embed was not installed"

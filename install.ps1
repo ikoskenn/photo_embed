@@ -11,6 +11,8 @@
 #                              default: the latest release, else main
 #   PHOTO_EMBED_NO_SERVICE=1   install only: no background task, no browser
 #   PHOTO_EMBED_NO_BROWSER=1   don't open the browser
+#   PHOTO_EMBED_TORCH=cpu      the PyTorch build (uv's --torch-backend: cpu, auto, cu128, ...);
+#                              default: auto with an NVIDIA driver, else cpu
 
 function Install-PhotoEmbed {
     $ErrorActionPreference = "Stop"
@@ -60,10 +62,19 @@ function Install-PhotoEmbed {
         $Running | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue
     }
 
-    # 4. photo-embed itself. --torch-backend auto: the CUDA build of PyTorch with an NVIDIA driver,
-    #    else the (much smaller) CPU build.
-    Say "Installing photo-embed$Extra ($Source); the first install downloads about 1 GB"
-    uv tool install --python 3.12 --torch-backend auto --force --reinstall-package photo-embed "photo-embed$Extra @ $Spec"
+    # 4. photo-embed itself, with the PyTorch build for this computer: with an NVIDIA driver uv's
+    #    choice (CUDA), else the much smaller CPU build. Not uv's choice everywhere: it picks the
+    #    Intel GPU build ("xpu") for Intel graphics, which photo-embed doesn't use and which fails
+    #    without Intel's GPU runtime ("Error loading ...\torch\lib\shm.dll").
+    $Torch = if ($env:PHOTO_EMBED_TORCH) { $env:PHOTO_EMBED_TORCH }
+             elseif (Get-Command nvidia-smi -ErrorAction SilentlyContinue) { "auto" } else { "cpu" }
+    $Xpu = Get-ChildItem (Join-Path $ToolDir "Lib\site-packages") -Directory -Filter "torch-*+xpu.dist-info" -ErrorAction SilentlyContinue
+    if ($Torch -ne "xpu" -and $Xpu) {
+        Say "Replacing the Intel GPU build of PyTorch that an earlier install chose"
+        try { uv tool uninstall photo-embed *> $null } catch { }
+    }
+    Say "Installing photo-embed$Extra ($Source, PyTorch: $Torch); the first install downloads about 1 GB"
+    uv tool install --python 3.12 --torch-backend $Torch --force --reinstall-package photo-embed --reinstall-package torch "photo-embed$Extra @ $Spec"
     if ($LASTEXITCODE -ne 0) { Write-Error "installing photo-embed failed"; return }
     $Bin = uv tool dir --bin
     $Pe = Join-Path $Bin "photo-embed.exe"
