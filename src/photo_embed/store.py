@@ -27,7 +27,7 @@ import numpy as np
 
 from .library import nfc, resolve_path
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 PURGE_DAYS = 30  # removed roots keep their index data this long (restorable)
 
 SCHEMA = """
@@ -45,7 +45,8 @@ CREATE TABLE IF NOT EXISTS roots (
     added_at        REAL NOT NULL,
     paused          INTEGER NOT NULL DEFAULT 0,        -- 1: not scanned or indexed (photos stay searchable)
     skip_dirs       TEXT,                              -- newline-separated folder names / relative paths to skip
-    removed_at      REAL                               -- soft-removed: hidden, purged after PURGE_DAYS
+    removed_at      REAL,                              -- soft-removed: hidden, purged after PURGE_DAYS
+    backup          INTEGER NOT NULL DEFAULT 0         -- 1: copies of photos kept elsewhere; shown only if not elsewhere
 );
 
 CREATE TABLE IF NOT EXISTS images (
@@ -214,6 +215,7 @@ class Root:
     paused: bool = False
     skip_dirs: str | None = None
     removed_at: float | None = None
+    backup: bool = False
 
     @property
     def skip_list(self) -> list[str]:
@@ -274,10 +276,28 @@ _NUMBERS: dict[str, tuple] = {}  # db path -> (text version, numbers in the text
 META_COLS = ("lat", "lon", "alt", "camera", "lens", "focal_mm", "fnumber", "exposure_s", "iso")
 _LIVE = "root_id IN (SELECT id FROM roots WHERE removed_at IS NULL)"
 _ROOT_COLS = ("id, name, path, kind, status, status_detail, last_scan_at, last_scan_files, "
-              "paused, skip_dirs, removed_at")
+              "paused, skip_dirs, removed_at, backup")
 
-# Shared across Store instances/threads: (db_path, model) -> (generation, matrix, meta, taken_at array)
-_MATRIX_CACHE: dict[tuple[str, str], tuple[int, np.ndarray, list[tuple], np.ndarray]] = {}
+# Shared across Store instances/threads: (db_path, model) -> (generation, matrix, meta, taken_at array,
+# copy aliases)
+_MATRIX_CACHE: dict[tuple[str, str], tuple[int, np.ndarray, list[tuple], np.ndarray, dict[int, int]]] = {}
+
+
+def shown_copies(rows: list, hash_col: int, id_col: int = 0) -> tuple[list, dict[int, int]]:
+    """One row per picture: of identical copies (same content hash) the first row is kept, so order
+    the rows by preference (copies in backup folders last, then the oldest). Returns the kept rows
+    and {left-out image id: kept image id}."""
+    kept, aliases, first = [], {}, {}
+    for r in rows:
+        h = r[hash_col]
+        if h is None:
+            kept.append(r)
+        elif h in first:
+            aliases[r[id_col]] = first[h]
+        else:
+            first[h] = r[id_col]
+            kept.append(r)
+    return kept, aliases
 _MATRIX_LOCK = threading.Lock()
 
 
@@ -348,6 +368,10 @@ class Store:
             # v7: a note per person (person groups are a new table)
             if "note" not in [r[1] for r in self.conn.execute("PRAGMA table_info(people)")]:
                 self.conn.execute("ALTER TABLE people ADD COLUMN note TEXT")
+        if version < 8:
+            # v8: backup roots (their copies give way to the same photo elsewhere)
+            if "backup" not in [r[1] for r in self.conn.execute("PRAGMA table_info(roots)")]:
+                self.conn.execute("ALTER TABLE roots ADD COLUMN backup INTEGER NOT NULL DEFAULT 0")
         if version < 5:
             # v5: GPS, camera and exposure metadata, place names (searchable)
             cols = [r[1] for r in self.conn.execute("PRAGMA table_info(images)")]
@@ -400,8 +424,9 @@ class Store:
         return self.root(name)
 
     def update_root(self, root_id: int, *, name: str | None = None, path: str | None = None,
-                    paused: bool | None = None, skip_dirs: str | None = None) -> Root:
-        """Rename, re-point (files keep their index data), pause/resume, or change skipped folders."""
+                    paused: bool | None = None, skip_dirs: str | None = None, backup: bool | None = None) -> Root:
+        """Rename, re-point (files keep their index data), pause/resume, change skipped folders, or mark
+        as a backup."""
         sets, args = [], []
         if name is not None:
             sets.append("name = ?"); args.append(name)
@@ -412,6 +437,9 @@ class Store:
             sets.append("paused = ?"); args.append(int(paused))
         if skip_dirs is not None:
             sets.append("skip_dirs = ?"); args.append(skip_dirs.strip() or None)
+        if backup is not None:
+            sets.append("backup = ?"); args.append(int(backup))
+            self._dirty = True  # which copy of a photo is shown
         if sets:
             try:
                 self.conn.execute(f"UPDATE roots SET {', '.join(sets)} WHERE id = ?", (*args, root_id))
@@ -457,6 +485,14 @@ class Store:
             key = "failed" if status == "failed" else "queued"
             d = out.setdefault(rid, {})
             d[key] = d.get(key, 0) + n
+        for rid, n in self.conn.execute(  # photos that are also in another folder of the library
+                """SELECT i.root_id, COUNT(*) FROM images i
+                   WHERE i.missing_since IS NULL AND i.content_hash IS NOT NULL AND EXISTS (
+                       SELECT 1 FROM images o JOIN roots r ON r.id = o.root_id
+                       WHERE o.content_hash = i.content_hash AND o.root_id <> i.root_id
+                         AND o.missing_since IS NULL AND r.removed_at IS NULL)
+                   GROUP BY i.root_id"""):
+            out.setdefault(rid, {})["elsewhere"] = n
         return out
 
     def move_root(self, name: str, new_path: str) -> None:
@@ -1368,18 +1404,29 @@ class Store:
     # ---- search ------------------------------------------------------------
 
     def visible(self, model: str) -> tuple[np.ndarray, list[tuple], np.ndarray]:
-        """(embedding matrix, meta rows, capture-date strings) of every visible image with `model`."""
+        """(embedding matrix, meta rows, capture-date strings) of every visible photo with `model`:
+        one row per picture, identical copies elsewhere left out (see `shown_copies`)."""
+        return self._visible(model)[:3]
+
+    def copy_aliases(self, model: str) -> dict[int, int]:
+        """Image id of a left-out identical copy -> the image id shown for it in `visible`."""
+        return self._visible(model)[3]
+
+    def _visible(self, model: str) -> tuple[np.ndarray, list[tuple], np.ndarray, dict[int, int]]:
         gen = self.generation()
         key = (str(self.db_path.resolve()), model)
         with _MATRIX_LOCK:
             cached = _MATRIX_CACHE.get(key)
             if cached and cached[0] == gen:
-                return cached[1], cached[2], cached[3]
+                return cached[1:]
         rows = self.conn.execute(
-            """SELECT i.id, r.path, i.rel_path, i.thumb, i.taken_at, e.vec
+            """SELECT i.id, r.path, i.rel_path, i.thumb, i.taken_at, e.vec, i.content_hash
                FROM images i JOIN roots r ON r.id = i.root_id JOIN embeddings e ON e.image_id = i.id
-               WHERE e.model = ? AND i.missing_since IS NULL AND r.removed_at IS NULL ORDER BY i.id""",
+               WHERE e.model = ? AND i.missing_since IS NULL AND r.removed_at IS NULL
+               ORDER BY r.backup, i.id""",
             (model,)).fetchall()
+        rows, aliases = shown_copies(rows, hash_col=6)
+        rows.sort(key=lambda r: r[0])
         if rows:
             mat = np.stack([np.frombuffer(r[5], dtype=np.float32) for r in rows])
         else:
@@ -1388,8 +1435,18 @@ class Store:
                 for r in rows]
         taken = np.array([r[4] or "" for r in rows], dtype="U19")
         with _MATRIX_LOCK:
-            _MATRIX_CACHE[key] = (gen, mat, meta, taken)
-        return mat, meta, taken
+            _MATRIX_CACHE[key] = (gen, mat, meta, taken, aliases)
+        return mat, meta, taken, aliases
+
+    def copies(self, image_id: int) -> list[dict]:
+        """The other files with the same picture (identical image data) in the library."""
+        return [dict(id=r[0], root=r[1], rel_path=r[2], path=os.path.join(r[3], r[2]), backup=bool(r[4]))
+                for r in self.conn.execute(
+                    """SELECT o.id, r.name, o.rel_path, r.path, r.backup FROM images i
+                       JOIN images o ON o.content_hash = i.content_hash AND o.id <> i.id
+                       JOIN roots r ON r.id = o.root_id
+                       WHERE i.id = ? AND o.missing_since IS NULL AND r.removed_at IS NULL
+                       ORDER BY r.backup, r.name COLLATE NOCASE, o.rel_path""", (image_id,))]
 
     def scores(self, query_vec: np.ndarray, model: str) -> tuple[list[tuple], np.ndarray]:
         """(meta rows, cosine scores) for every visible image embedded with `model`.
@@ -1405,6 +1462,7 @@ class Store:
     def search(self, query_vec: np.ndarray, model: str, k: int,
                exclude_id: int | None = None) -> list[Hit]:
         meta, scores = self.scores(query_vec, model)
+        exclude_id = self.copy_aliases(model).get(exclude_id, exclude_id)  # a copy: the photo shown for it
         hits: list[Hit] = []
         for idx in np.argsort(-scores):
             if meta[idx][0] == exclude_id:

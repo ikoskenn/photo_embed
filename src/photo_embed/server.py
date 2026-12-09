@@ -74,6 +74,7 @@ class RootIn(BaseModel):
     path: str
     name: str | None = None
     skip_dirs: str | None = None
+    backup: bool = False
 
 
 class FacesIn(BaseModel):
@@ -127,6 +128,7 @@ class RootPatch(BaseModel):
     path: str | None = None
     paused: bool | None = None
     skip_dirs: str | None = None
+    backup: bool | None = None
 
 
 class SearchIn(BaseModel):
@@ -470,7 +472,8 @@ def create_app(cfg: ServerConfig) -> FastAPI:
         c = counts.get(r.id, {})
         purge_at = r.removed_at + PURGE_DAYS * 86400 if r.removed_at else None
         return dict(id=r.id, name=r.name, path=r.path, status=r.status, detail=r.status_detail,
-                    paused=r.paused, skip_dirs=r.skip_dirs or "", removed_at=r.removed_at, purge_at=purge_at,
+                    paused=r.paused, skip_dirs=r.skip_dirs or "", backup=bool(r.backup), removed_at=r.removed_at,
+                    purge_at=purge_at, elsewhere=c.get("elsewhere", 0),
                     files=r.last_scan_files, last_scan_at=r.last_scan_at, photos=c.get("photos", 0),
                     missing=c.get("missing", 0), queued=c.get("queued", 0), failed=c.get("failed", 0))
 
@@ -545,6 +548,8 @@ def create_app(cfg: ServerConfig) -> FastAPI:
         name = (body.name or "").strip() or default_root_name(s, chk["path"])
         try:
             r = s.add_root(name, chk["path"], skip_dirs=body.skip_dirs)
+            if body.backup:
+                r = s.update_root(r.id, backup=True)
         except ValueError as e:
             raise HTTPException(400, str(e))
         wake.set()
@@ -567,7 +572,8 @@ def create_app(cfg: ServerConfig) -> FastAPI:
         if name == "":
             raise HTTPException(400, "the name can't be empty")
         try:
-            r = s.update_root(root_id, name=name, path=path, paused=body.paused, skip_dirs=body.skip_dirs)
+            r = s.update_root(root_id, name=name, path=path, paused=body.paused, skip_dirs=body.skip_dirs,
+                              backup=body.backup)
         except ValueError as e:
             raise HTTPException(400, str(e))
         wake.set()  # rescan: new path, resumed, or changed skips
@@ -868,6 +874,7 @@ def create_app(cfg: ServerConfig) -> FastAPI:
             e = ev.by_id[eid]
             p["event"] = dict(id=eid, label=e.label(), first=e.image_ids[0] == image_id,
                               trip=dict(id=e.trip, label=ev.by_id[e.trip].label()) if e.trip else None)
+        p["copies"] = s.copies(image_id)  # the same picture in other folders
         return p
 
     @app.get("/api/photos/{image_id}/similar")

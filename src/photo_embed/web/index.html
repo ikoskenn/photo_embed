@@ -155,6 +155,8 @@
   .lroot .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
   .lroot .acts button { padding: 4px 9px; font-size: 13px; }
   .lroot .msg { grid-column: 2 / 4; font-size: 12px; }
+  .lroot .badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--text); }
+  .form label.check { display: flex; gap: 8px; align-items: baseline; color: var(--text); font-size: 13px; }
   .bad-text { color: var(--bad); } .ok-text { color: var(--ok); } .warn-text { color: var(--warn); }
   button.danger { color: var(--bad); }
   .form { border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-top: 14px; background: var(--bg); }
@@ -694,7 +696,9 @@ function renderSide(p, h = {}) {
     <h3>Text found in photo${p.ocr_engine ? "" : " (not processed)"}</h3>
     <div class="ocr">${p.ocr_lines.length ? p.ocr_lines.map(l => `<div>${esc(l[0])}</div>`).join("") : "None"}</div>
     ${p.duplicates.length ? `<h3>Same photo also at</h3><div class="ocr">${p.duplicates.map(d => `<div>${esc(d)}</div>`).join("")}</div>` : ""}
-    <h3>File</h3><div class="sub">${esc(p.path)}</div>`;
+    <h3>File</h3><div class="sub">${esc(p.path)}</div>
+    ${p.copies && p.copies.length ? `<h3>Also in</h3>${p.copies.map(c =>
+      `<div class="sub" title="${esc(c.path)}">${esc(c.root)}/${esc(c.rel_path)}${c.backup ? " (backup)" : ""}</div>`).join("")}` : ""}`;
   $("#simBtn").onclick = () => runSimilar(p.id, p.name);
   const browseEvent = id => { closeDetail(); $("#q").value = ""; state.refine = { ...noRefine(), events: [id] };
                               state.k = 60; runSearch(true, true); };
@@ -962,10 +966,12 @@ function renderLibrary() {
   $("#rootList").innerHTML = live.length ? live.map(r => {
     const [cls, label] = rootState(r);
     const facts = [plural(r.photos, "photo"), label, r.last_scan_at ? `scanned ${fmtTime(r.last_scan_at)}` : null,
-                   r.missing ? `${r.missing} missing from disk` : null, r.failed ? `${r.failed} failed` : null].filter(Boolean);
+                   r.missing ? `${r.missing} missing from disk` : null, r.failed ? `${r.failed} failed` : null,
+                   r.elsewhere ? `${r.elsewhere.toLocaleString()} also in other folders` : null].filter(Boolean);
     return `<div class="lroot" data-id="${r.id}">
       <span class="dot ${cls}"></span>
-      <div><b>${esc(r.name)}</b> <span class="sub">${facts.map(esc).join(" · ")}</span>
+      <div><b>${esc(r.name)}</b>${r.backup ? ` <span class="badge" title="Photos that are also in another folder are shown from there">backup</span>` : ""}
+        <span class="sub">${facts.map(esc).join(" · ")}</span>
         <div class="path">${esc(r.path)}</div>
         ${r.skip_dirs ? `<div class="path">Skipping: ${esc(r.skip_dirs.split("\n").join(", "))}</div>` : ""}</div>
       <div class="acts">
@@ -1030,6 +1036,8 @@ function showRootForm(root = null) {
     <input type="text" id="fName" value="${esc(r.name || "")}" placeholder="shown in search results" autocomplete="off">
     <label for="fSkip">Leave out these folders (one per line: a name like <i>Screenshots</i>, or a path inside the folder like <i>2019/private</i>)</label>
     <textarea id="fSkip">${esc(r.skip_dirs || "")}</textarea>
+    <label class="check"><input type="checkbox" id="fBackup" ${r.backup ? "checked" : ""}>
+      A backup: photos that are also in another folder are shown from there (once). Photos only found here still show.</label>
     ${root ? '<div class="sub" style="margin-top:6px">Changing the folder keeps all analysis as long as the same files are at the new location (e.g. a renamed drive or share).</div>' : ""}
     <div class="formbtns"><button class="primary" id="fSave">${root ? "Save" : "Add folder"}</button><button id="fCancel">Cancel</button></div>
   </div>`;
@@ -1085,7 +1093,8 @@ async function checkPath() {
 }
 async function saveRoot() {
   const f = lib.form;
-  const body = { path: $("#fPath").value.trim(), name: $("#fName").value.trim(), skip_dirs: $("#fSkip").value };
+  const body = { path: $("#fPath").value.trim(), name: $("#fName").value.trim(), skip_dirs: $("#fSkip").value,
+                 backup: $("#fBackup").checked };
   $("#fSave").disabled = true;
   try {
     if (f.root) await api(`/api/library/roots/${f.root.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" },

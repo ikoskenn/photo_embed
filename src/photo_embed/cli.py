@@ -75,6 +75,7 @@ def cmd_roots(args) -> None:
 
     if action == "list":
         roots = store.roots(include_removed=True)
+        counts = store.root_counts()
         if not roots:
             print("no library roots yet: photo-embed roots add /path/to/photos")
         for r in roots:
@@ -88,6 +89,11 @@ def cmd_roots(args) -> None:
                 state = "paused"
             print(f"{r.name:16s} {state:8s} {files:>12s}  last scan {fmt_time(r.last_scan_at)}  "
                   f"{r.path}{detail}")
+            elsewhere = counts.get(r.id, {}).get("elsewhere", 0)
+            if r.backup or elsewhere:
+                print(f"{'':16s} " + "; ".join(
+                    (["backup: its copies give way to the same photos in other folders"] if r.backup else [])
+                    + ([f"{elsewhere} photos also in other folders"] if elsewhere else [])))
             if r.skip_list:
                 print(f"{'':16s} skipping: {', '.join(r.skip_list)}")
     elif action == "add":
@@ -123,6 +129,11 @@ def cmd_roots(args) -> None:
     elif action in ("pause", "resume"):
         store.update_root(need(args.name).id, paused=action == "pause")
         print(f"{args.name}: {'paused (not scanned or indexed; photos stay searchable)' if action == 'pause' else 'resumed'}")
+    elif action == "backup":
+        r = need(args.name)
+        store.update_root(r.id, backup=args.state == "on")
+        print(f"{args.name}: " + ("a backup: photos also in other folders are shown from there"
+                                  if args.state == "on" else "not a backup"))
     elif action == "skip":
         r = need(args.name)
         store.update_root(r.id, skip_dirs="\n".join(args.folders))
@@ -653,7 +664,8 @@ def main(argv: list[str] | None = None) -> None:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     pr = sub.add_parser("roots", parents=[common],
-                        help="list / add / move / rename / pause / resume / skip / remove / restore library roots")
+                        help="list / add / move / rename / pause / resume / skip / backup / remove / restore "
+                             "library roots")
     rsub = pr.add_subparsers(dest="action")
     rsub.add_parser("list", parents=[common])
     ra = rsub.add_parser("add", parents=[common], help="register a photo folder")
@@ -671,6 +683,10 @@ def main(argv: list[str] | None = None) -> None:
     for act, hlp in (("pause", "stop scanning/indexing a root (photos stay searchable)"), ("resume", None),
                      ("restore", "bring back a removed root")):
         rsub.add_parser(act, parents=[common], help=hlp).add_argument("name")
+    rb = rsub.add_parser("backup", parents=[common],
+                         help="mark a root as a backup: its photos show from other roots when they are there too")
+    rb.add_argument("name")
+    rb.add_argument("state", choices=["on", "off"])
     rk = rsub.add_parser("skip", parents=[common], help="set the folders to leave out (none: clear)")
     rk.add_argument("name")
     rk.add_argument("folders", nargs="*")

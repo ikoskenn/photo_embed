@@ -168,12 +168,16 @@ def compute(store) -> Events:
 
 
 def _compute(store) -> Events:
+    from .store import shown_copies
+
     rows = store.conn.execute(
         """SELECT i.id, i.content_hash, i.taken_at, i.lat, i.lon, i.place, r.name, i.rel_path
            FROM images i JOIN roots r ON r.id = i.root_id
            WHERE i.missing_since IS NULL AND r.removed_at IS NULL AND i.date_source = 'exif'
              AND length(i.taken_at) >= 16 AND i.content_hash IS NOT NULL
-           ORDER BY i.taken_at, i.id""").fetchall()
+           ORDER BY r.backup, i.id""").fetchall()
+    rows, _ = shown_copies(rows, hash_col=1)  # one per picture, as in search (Store.visible)
+    rows.sort(key=lambda r: (r[2], r[0]))
     if not rows:
         return Events([], [], None)
     ids = [r[0] for r in rows]

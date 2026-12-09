@@ -147,6 +147,16 @@ must exist and be readable, and must not overlap a folder already in the library
 For now this works only in a browser **on the computer running photo-embed**
 (`http://localhost:PORT`); from other devices the page is read-only.
 
+**Copies.** A picture that is in several folders (identical image data, even if
+the metadata differs) is shown once: in search results, the Refine panel's
+counts, the timeline and events. The photo view lists its other copies under
+*Also in*, and a folder name or tag of any copy still finds it. Which file is
+shown: one in a folder *not* marked as a backup, else the first indexed. Mark
+folders of backups as **backup** (Edit, or `roots backup NAME on`): their
+photos still show when they are nowhere else. The folder list shows how many
+photos of each folder are also in another one. Resized or re-saved copies are
+different files to photo-embed and still show separately.
+
 **On the command line:**
 
 ```sh
@@ -155,6 +165,7 @@ photo-embed roots add PATH [--name NAME] [--skip FOLDER ...]
 photo-embed roots move NAME NEW_PATH                # e.g. SMB mount -> NFS mount
 photo-embed roots rename NAME NEW_NAME
 photo-embed roots skip NAME Screenshots 2019/private   # folders to leave out (none: clear)
+photo-embed roots backup NAME on|off                # a backup: its copies give way (see below)
 photo-embed roots pause|resume NAME                 # stop scanning/indexing; photos stay searchable
 photo-embed roots remove NAME                       # hide it; index data kept 30 days
 photo-embed roots restore NAME
@@ -192,7 +203,7 @@ Each photo is read once. Work is skipped when its result already exists:
   EXIF/XMP/IPTC/comments), so editing metadata doesn't change a photo's
   identity. Other formats hash the whole file.
 - **Duplicates** (same content elsewhere) reuse the existing embedding, OCR
-  text and thumbnail.
+  text and thumbnail, and are shown once (see [Library roots](#library-roots)).
 - **Moved or touched files** with unchanged content cost one read and a hash.
 
 `photo-embed stats` shows counts, queued and failed jobs. `photo-embed retry`

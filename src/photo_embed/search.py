@@ -153,8 +153,9 @@ class _Conditions:
 
     def __init__(self, store: Store, embedder, mat: np.ndarray, ids: np.ndarray, taken: np.ndarray,
                  scores: np.ndarray | None, visual: list[str], template: str | None,
-                 forms: dict[str, list[str]] | None = None):
+                 forms: dict[str, list[str]] | None = None, aliases: dict[int, int] | None = None):
         self.forms = forms or {}
+        self.aliases = aliases or {}  # an identical copy left out -> the photo shown for it
         self.store, self.embedder, self.mat, self.ids, self.taken = store, embedder, mat, ids, taken
         self.scores, self.visual, self.template = scores, visual, template
         self.camera_names: list[str] = []
@@ -191,7 +192,8 @@ class _Conditions:
         return NearMatch(mask, radius, km, named, guess & mask, unknown)
 
     def _ids(self, found) -> np.ndarray:
-        return np.isin(self.ids, list(found))
+        """Rows of these image ids; a match in a copy (its folder name, say) counts for the photo shown."""
+        return np.isin(self.ids, [self.aliases.get(i, i) for i in found])
 
     def mask(self, c: Cond) -> np.ndarray:
         if isinstance(c, All):
@@ -338,6 +340,7 @@ def run_search(store: Store, embedder, query: str, k: int, *, lang: str = "en", 
 def execute(store: Store, embedder, q: Query, k: int, *, template: str | None = None,
             refine: Refine | None = None) -> SearchResult:
     mat, meta, taken = store.visible(embedder.key)
+    aliases = store.copy_aliases(embedder.key)
     result = SearchResult(hits=[], query=q, refine=refine or None)
     result.negations = [NegationResult(i.term, i.source, "ignored") for i in q.ignored if i.what == "not"]
     if not meta:
@@ -354,7 +357,7 @@ def execute(store: Store, embedder, q: Query, k: int, *, template: str | None = 
         sims = mat @ embedder.embed_texts(texts).astype(np.float32).T
         scores = np.max(sims, axis=1)  # best alternative
         alt_scores = sims if len(visual) > 1 else None
-    conds = _Conditions(store, embedder, mat, ids, taken, scores, visual, template, q.forms)
+    conds = _Conditions(store, embedder, mat, ids, taken, scores, visual, template, q.forms, aliases)
 
     def forms(w: str) -> set[str]:
         return {w, *q.forms.get(w, [])}
@@ -530,7 +533,13 @@ def execute(store: Store, embedder, q: Query, k: int, *, template: str | None = 
         return result
 
     row_of = {m[0]: i for i, m in enumerate(meta)}
+    row_of.update({c: row_of[r] for c, r in aliases.items() if r in row_of})  # copies: the photo shown
     ranked: list[tuple] = []  # (sort key, row, snippet)
+
+    def once(ranked: list[tuple]) -> list[tuple]:
+        """Sorted, each photo once (a copy may have matched as well)."""
+        seen: set[int] = set()
+        return [r for r in sorted(ranked, key=lambda r: r[0]) if not (r[1] in seen or seen.add(r[1]))]
     optional = q.boost
 
     if required:
@@ -558,7 +567,7 @@ def execute(store: Store, embedder, q: Query, k: int, *, template: str | None = 
             text = _snippet(" ".join(x for x in (tags, ocr) if x), wanted) if visible else None
             ranked.append(((not visible, not exact, -bonus, -score(i)), i, text))
         if ranked:
-            ranked.sort(key=lambda r: r[0])
+            ranked = once(ranked)
             n_visible = sum(1 for key, _, _ in ranked if not key[0])
             n_soft = sum(1 for key, _, _ in ranked if not key[0] and key[1])
             msg = f"{n_visible} photo(s) with text {code_label}"
@@ -569,12 +578,12 @@ def execute(store: Store, embedder, q: Query, k: int, *, template: str | None = 
                 msg += f", {len(ranked) - n_visible} more in folders named so"
             notes.append(msg)
             result.mode = "text"
-            return finish([hit(i, text) for _, i, text in ranked[:k]], np.isin(ids, list(matches)),
+            return finish([hit(i, text) for _, i, text in ranked[:k]], conds._ids(matches),
                           np.array([i for _, i, _ in ranked], dtype=np.int64))
         if scores is None:
             notes.append(f"no photos with text {code_label}")
             result.mode = "text"
-            return finish([], np.isin(ids, list(matches)), np.zeros(0, dtype=np.int64))
+            return finish([], conds._ids(matches), np.zeros(0, dtype=np.int64))
         notes.append(f"no photos with text {code_label}; showing visual matches")
 
     words = [w for w in optional if len(w) >= 3 and w not in STOPWORDS]
@@ -592,7 +601,7 @@ def execute(store: Store, embedder, q: Query, k: int, *, template: str | None = 
                 text = _snippet(tags, every) if every & set(tags.split()) else None
                 ranked.append(((-len(found), -score(i)), i, text))
         if ranked:
-            ranked.sort(key=lambda r: r[0])
+            ranked = once(ranked)
             shown = ", ".join(w.lower() + (f" ({'/'.join(q.forms[w]).lower()})" if w in q.forms else "")
                               for w in words if w in matched)
             notes.append(f"{len(ranked)} photo(s) with “{shown}” in folder, place or tag names first")
