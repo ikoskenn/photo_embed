@@ -56,18 +56,19 @@ function Install-PhotoEmbed {
     $Bin = uv tool dir --bin
     $Pe = Join-Path $Bin "photo-embed.exe"
     if (-not (Test-Path $Pe)) { Write-Error "photo-embed was not installed"; return }
+    $NewWindow = $null
     if (($OrigPath -split ";") -notcontains $Bin) {
-        try { uv tool update-shell *> $null } catch { }   # on PATH in new windows...
-        $env:Path = "$Bin;$env:Path"                        # ...and in this one
+        try { uv tool update-shell *> $null } catch { }   # on PATH in new windows (the user PATH)...
+        $env:Path = "$Bin;$env:Path"   # ...and here, when run as .\install.ps1 (the one-liner is its own PowerShell)
+        $NewWindow = "To use the photo-embed command, open a new PowerShell window (this one doesn't know it yet)."
     }
-
-    if ($env:PHOTO_EMBED_NO_SERVICE -eq "1") { Say "Installed. Start it with: photo-embed serve"; return }
+    if ($env:PHOTO_EMBED_NO_SERVICE -eq "1") { Say "Installed. Start it with: & `"$Pe`" serve"; if ($NewWindow) { Say $NewWindow }; return }
 
     # 4. the background task (Task Scheduler, at logon), then the browser
     Say "Starting photo-embed in the background"
     & $Pe service install --port $Port
     if ($LASTEXITCODE -ne 0) {
-        Say "The background task could not be set up. Start photo-embed yourself with: photo-embed serve"
+        Say "The background task could not be set up. Start photo-embed yourself with: & `"$Pe`" serve"
         return
     }
     $ok = $false
@@ -77,6 +78,7 @@ function Install-PhotoEmbed {
     if (-not $ok) { Write-Error "the server did not answer at $Url; see: photo-embed service status"; return }
     Say "photo-embed is running at $Url"
     Say "Add your photo folders on that page. Later: photo-embed service status | uninstall"
+    if ($NewWindow) { Say $NewWindow }
     if ($env:PHOTO_EMBED_NO_BROWSER -ne "1") { Start-Process $Url }
 }
 

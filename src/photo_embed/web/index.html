@@ -852,7 +852,13 @@ async function refreshStatus() {
     const offline = s.roots.filter(r => r.status === "offline");
     const pending = (s.jobs.pending || 0) + (s.jobs.running || 0);
     let cls = "ok", text = `${s.images.toLocaleString()} photos`;
-    if (!s.model_ready) { cls = s.model_error ? "bad" : "busy"; text = s.model_error ? "model error" : "loading model…"; }
+    if (!s.model_ready) {
+      cls = s.model_error ? "bad" : "busy";
+      text = s.model_error ? "model error"
+           : s.download ? `downloading model${s.download.percent != null ? ` ${s.download.percent}%`
+                                                : ` ${(s.download.done / 1e9).toFixed(1)} GB`}…`
+           : "loading model…";
+    }
     else if (offline.length) { cls = "bad"; text += ` · ${offline.length} offline`; }
     else if (pending) { cls = "busy"; text += ` · indexing ${pending}`; }
     else if (s.phase === "scanning" || s.phase === "indexing") { cls = "busy"; text += " · checking folders…"; }

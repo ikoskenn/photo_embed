@@ -52,6 +52,7 @@ class ServerState:
     detail: str = ""
     model_ready: bool = False
     model_error: str | None = None
+    download: object = None   # download.Progress while the model is being downloaded (first start)
     last_scan_at: float | None = None
     last_index: dict = field(default_factory=dict)
     last_error: str | None = None
@@ -215,8 +216,20 @@ def create_app(cfg: ServerConfig) -> FastAPI:
         from .config import TRANSLATION_MODELS  # noqa: F401  (ensures config import order)
         from .embedder import Embedder
 
+        from .config import hf_repo_for
+        from .download import Progress, weights_cached
+
         try:
             state.phase, state.detail = "loading model", f"{cfg.model}/{cfg.pretrained}"
+            if not weights_cached(hf_repo_for(cfg.model)):
+                if "HF_HUB_DISABLE_XET" not in os.environ:
+                    # Xet keeps a download in memory until a file is complete; the classic download
+                    # writes as it goes (about as fast), so the progress can be shown.
+                    os.environ["HF_HUB_DISABLE_XET"] = "1"
+                    import huggingface_hub.constants as hf_constants
+
+                    hf_constants.HF_HUB_DISABLE_XET = True
+                state.download = Progress(hf_repo_for(cfg.model)).start()
             holder["embedder"] = Embedder(cfg.model, cfg.pretrained, cfg.device)
             state.model_ready = True
             state.phase, state.detail = "idle", ""
@@ -224,6 +237,10 @@ def create_app(cfg: ServerConfig) -> FastAPI:
             state.model_error = f"model failed to load: {e}"
             state.phase = "error"
             return
+        finally:
+            if state.download is not None:
+                state.download.stop()
+                state.download = None
         if not cfg.indexer:
             state.phase, state.detail = "idle", "indexing disabled"
             return
@@ -445,7 +462,9 @@ def create_app(cfg: ServerConfig) -> FastAPI:
         st = s.stats()
         return dict(
             model=f"{cfg.model}/{cfg.pretrained}", model_ready=state.model_ready, model_error=state.model_error,
-            phase=state.phase, detail=state.detail, last_scan_at=state.last_scan_at,
+            download=dl.as_json() if (dl := state.download) else None,
+            phase=state.phase, detail=dl.text() if dl else state.detail,
+            last_scan_at=state.last_scan_at,
             last_index=state.last_index, last_error=state.last_error,
             images=st["images"], missing=st["missing"], ocr_with_text=st["ocr_with_text"],
             with_gps=st["with_gps"], meta_pending=st["meta_pending"], places_error=state.places_error,

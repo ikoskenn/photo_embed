@@ -1,0 +1,45 @@
+"""Download progress of the model on the first start (no network: a fake cache and total)."""
+
+from photo_embed import download
+
+
+def test_progress_and_cached_weights(tmp_path, monkeypatch):
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))
+    monkeypatch.setenv("HF_XET_CACHE", str(tmp_path / "xet"))
+    repo = "timm/Some-Model"
+    p = download.Progress(repo)
+    assert p.measure() == 0 and p.percent() is None
+    assert p.text().endswith("0.0 GB so far")
+
+    blobs = p.repo_dir / "blobs"
+    blobs.mkdir(parents=True)
+    (blobs / "abc.incomplete").write_bytes(b"x" * 300)              # arriving
+    (snap := p.repo_dir / "snapshots" / "rev").mkdir(parents=True)
+    (snap / "open_clip_config.json").write_text("{}")                # the small files come first
+    p.total = 1000
+    assert p.measure() == 302 and p.percent() == 30
+    assert "(30%)" in p.text() and p.as_json()["total"] == 1000
+    assert not download.weights_cached(repo)                         # an interrupted download: not cached
+
+    (tmp_path / "xet").mkdir()
+    (tmp_path / "xet" / "chunk").write_bytes(b"x" * 900)             # Xet-stored repos fill its cache first
+    assert p.measure() == 900 and p.percent() == 90
+    (tmp_path / "xet" / "chunk2").write_bytes(b"x" * 900)
+    assert p.measure() == 1000 and p.percent() == 99                  # never 100% until loaded
+
+    (snap / "open_clip_model.safetensors").write_bytes(b"w")
+    assert download.weights_cached(repo)
+
+
+def test_repo_total_from_file_list(monkeypatch):
+    import huggingface_hub
+
+    class Info:
+        siblings = [type("S", (), dict(rfilename=f, size=n))() for f, n in [
+            ("open_clip_model.safetensors", 4000), ("open_clip_pytorch_model.bin", 4001),
+            ("open_clip_config.json", 10), ("tokenizer.json", 30), ("README.md", 5)]]
+
+    monkeypatch.setattr(huggingface_hub.HfApi, "model_info", lambda self, repo, files_metadata: Info())
+    assert download.repo_total("timm/x") == 4040                     # the weights once, plus the json files
+    monkeypatch.setattr(huggingface_hub.HfApi, "model_info", lambda *a, **k: (_ for _ in ()).throw(OSError()))
+    assert download.repo_total("timm/x") is None                     # offline: amount so far only
