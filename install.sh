@@ -57,7 +57,19 @@ fi
 EXTRA="[faces]"
 [ "${PHOTO_EMBED_FACES:-1}" = "0" ] && EXTRA=""
 
-# 3. photo-embed itself. --torch-backend auto: the CUDA build of PyTorch with an NVIDIA driver,
+# 3. an update: stop the running server first. It writes into the files being replaced (compiled
+#    Python), so removing the old version can fail ("Directory not empty"). Set up again below.
+TOOL_DIR="$(uv tool dir)/photo-embed"
+running() { command -v pgrep >/dev/null 2>&1 && pgrep -f "$TOOL_DIR/" >/dev/null 2>&1; }
+if [ -d "$TOOL_DIR" ] && running; then
+    say "Stopping the running photo-embed to update it"
+    "$(uv tool dir --bin)/photo-embed" service uninstall >/dev/null 2>&1 || true   # else it is restarted
+    pkill -f "$TOOL_DIR/" 2>/dev/null || true
+    i=0
+    while running && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
+fi
+
+# 4. photo-embed itself. --torch-backend auto: the CUDA build of PyTorch with an NVIDIA driver,
 #    else the (much smaller) CPU build; Apple silicon always uses its GPU.
 say "Installing photo-embed$EXTRA ($WHAT); the first install downloads about 1 GB"
 uv tool install --python 3.12 --torch-backend auto --force --reinstall-package photo-embed \
@@ -79,7 +91,7 @@ if [ "${PHOTO_EMBED_NO_SERVICE:-}" = "1" ]; then
     exit 0
 fi
 
-# 4. the background service (launchd on macOS, systemd on Linux), then the browser
+# 5. the background service (launchd on macOS, systemd on Linux), then the browser
 say "Starting the background service"
 if ! "$PE" service install --port "$PORT"; then
     say "The background service could not be set up. Start photo-embed yourself with: $PE serve"
