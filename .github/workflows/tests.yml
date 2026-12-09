@@ -46,6 +46,15 @@ jobs:
         run: |
           $env:PHOTO_EMBED_SOURCE = $env:GITHUB_WORKSPACE
           ./install.ps1
+      - name: "install.sh again (an update while it runs)"
+        if: runner.os != 'Windows'
+        run: PHOTO_EMBED_SOURCE="$GITHUB_WORKSPACE" sh install.sh
+      - name: "install.ps1 again (an update while it runs: files in use)"
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $env:PHOTO_EMBED_SOURCE = $env:GITHUB_WORKSPACE
+          ./install.ps1
       - name: "The web page answers"
         shell: bash
         run: |

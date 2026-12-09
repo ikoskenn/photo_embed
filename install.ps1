@@ -48,7 +48,19 @@ function Install-PhotoEmbed {
     }
     $Extra = if ($env:PHOTO_EMBED_FACES -eq "0") { "" } else { "[faces]" }
 
-    # 3. photo-embed itself. --torch-backend auto: the CUDA build of PyTorch with an NVIDIA driver,
+    # 3. an update: stop the running server first; Windows can't replace files that are in use
+    #    ("failed to remove directory"). Its background task is set up again below.
+    $ToolDir = Join-Path (uv tool dir) "photo-embed"
+    $Running = @(Get-Process -ErrorAction SilentlyContinue |
+                 Where-Object { $_.Path -and $_.Path.StartsWith($ToolDir, [StringComparison]::OrdinalIgnoreCase) })
+    if ($Running.Count -gt 0) {
+        Say "Stopping the running photo-embed to update it"
+        try { schtasks /End /TN photo-embed *> $null } catch { }   # else the task would restart it
+        $Running | Stop-Process -Force -ErrorAction SilentlyContinue
+        $Running | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue
+    }
+
+    # 4. photo-embed itself. --torch-backend auto: the CUDA build of PyTorch with an NVIDIA driver,
     #    else the (much smaller) CPU build.
     Say "Installing photo-embed$Extra ($Source); the first install downloads about 1 GB"
     uv tool install --python 3.12 --torch-backend auto --force --reinstall-package photo-embed "photo-embed$Extra @ $Spec"
@@ -64,7 +76,7 @@ function Install-PhotoEmbed {
     }
     if ($env:PHOTO_EMBED_NO_SERVICE -eq "1") { Say "Installed. Start it with: & `"$Pe`" serve"; if ($NewWindow) { Say $NewWindow }; return }
 
-    # 4. the background task (Task Scheduler, at logon), then the browser
+    # 5. the background task (Task Scheduler, at logon), then the browser
     Say "Starting photo-embed in the background"
     & $Pe service install --port $Port
     if ($LASTEXITCODE -ne 0) {
