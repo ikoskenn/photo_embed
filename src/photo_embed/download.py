@@ -24,7 +24,7 @@ def _size(path: Path) -> int:
     for root, _, files in os.walk(path):
         for f in files:
             try:
-                total += os.stat(os.path.join(root, f)).st_size   # not following links: blobs only once
+                total += os.lstat(os.path.join(root, f)).st_size   # not following links: each file once
             except OSError:
                 pass
     return total

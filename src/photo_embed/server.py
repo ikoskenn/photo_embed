@@ -213,14 +213,13 @@ def create_app(cfg: ServerConfig) -> FastAPI:
     # ---- background: model + indexer ---------------------------------------
 
     def background() -> None:
-        from .config import TRANSLATION_MODELS  # noqa: F401  (ensures config import order)
-        from .embedder import Embedder
-
         from .config import hf_repo_for
         from .download import Progress, weights_cached
 
+        # Shown at once: the imports below (PyTorch) can take minutes on a first start, and a failure
+        # in them is reported on the page instead of leaving it at "starting".
+        state.phase, state.detail = "loading model", f"{cfg.model}/{cfg.pretrained}"
         try:
-            state.phase, state.detail = "loading model", f"{cfg.model}/{cfg.pretrained}"
             if not weights_cached(hf_repo_for(cfg.model)):
                 if "HF_HUB_DISABLE_XET" not in os.environ:
                     # Xet keeps a download in memory until a file is complete; the classic download
@@ -230,10 +229,13 @@ def create_app(cfg: ServerConfig) -> FastAPI:
 
                     hf_constants.HF_HUB_DISABLE_XET = True
                 state.download = Progress(hf_repo_for(cfg.model)).start()
+            from .embedder import Embedder
+
             holder["embedder"] = Embedder(cfg.model, cfg.pretrained, cfg.device)
             state.model_ready = True
             state.phase, state.detail = "idle", ""
         except Exception as e:  # pragma: no cover - surfaced in the UI
+            traceback.print_exc()   # into the log, for the details
             state.model_error = f"model failed to load: {e}"
             state.phase = "error"
             return

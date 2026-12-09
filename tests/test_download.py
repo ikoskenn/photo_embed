@@ -43,3 +43,24 @@ def test_repo_total_from_file_list(monkeypatch):
     assert download.repo_total("timm/x") == 4040                     # the weights once, plus the json files
     monkeypatch.setattr(huggingface_hub.HfApi, "model_info", lambda *a, **k: (_ for _ in ()).throw(OSError()))
     assert download.repo_total("timm/x") is None                     # offline: amount so far only
+
+
+def test_model_import_failure_is_reported(tmp_path, monkeypatch):
+    """PyTorch failing to load (e.g. a missing DLL on Windows) shows as a model error, not "starting"."""
+    import sys
+    import time
+
+    from starlette.testclient import TestClient
+
+    from photo_embed.server import ServerConfig, create_app
+
+    monkeypatch.setitem(sys.modules, "photo_embed.embedder", None)   # its import fails, as PyTorch's would
+    monkeypatch.setattr(download, "weights_cached", lambda repo: True)
+    app = create_app(ServerConfig(data_dir=tmp_path, model="m", pretrained="p", indexer=False))
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 5000)) as c:
+        for _ in range(50):
+            s = c.get("/api/status").json()
+            if s["model_error"]:
+                break
+            time.sleep(0.05)
+    assert "photo_embed.embedder" in s["model_error"] and s["phase"] == "error"
