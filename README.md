@@ -227,7 +227,15 @@ uv run photo-embed faces status
 uv run photo-embed faces off               # stop (keeps what was found)
 uv run photo-embed faces forget --yes      # delete all face data
 uv run photo-embed faces scan              # in the foreground, when the server isn't running
+uv run photo-embed faces import OTHER_DATA_DIR [--dry-run]   # names from another index
 ```
+
+`faces import` brings the people (names, notes, groups) and face labels from
+another index, such as an earlier install or a checkout's `./data`, into this
+one. Faces belong to the picture's content, so a photo matches even in another
+folder; in a picture both have looked at, each label goes to the face at the
+same spot. Labels made here are never overwritten, so it can be run again
+after adding folders. `--dry-run` only tells what would change.
 
 Every photo is looked at once (by content, so copies and moved files are not
 redone), after indexing. Each face gets its box, a detection score and an

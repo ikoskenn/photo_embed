@@ -483,6 +483,22 @@ def cmd_faces(args) -> None:
     from .faces import MODEL, FaceModel, available, delete_crops, install_hint, scan_faces
 
     store = open_store(args)
+    if args.action == "import":
+        from .face_import import describe, import_faces
+
+        if not args.source:
+            raise SystemExit("give the other index: photo-embed faces import PATH/index.sqlite [--dry-run]")
+        src = Path(args.source).expanduser()
+        if src.is_dir():
+            src = src / "index.sqlite"
+        if src.resolve() == store.db_path.resolve():
+            raise SystemExit("that is this index")
+        try:
+            stats = import_faces(store, src, dry_run=args.dry_run)
+        except (FileNotFoundError, ValueError) as e:
+            raise SystemExit(f"cannot import from {src}: {e}")
+        print(describe(stats, args.dry_run))
+        return
     if args.action == "on":
         if not available():
             raise SystemExit(install_hint())
@@ -747,9 +763,12 @@ def main(argv: list[str] | None = None) -> None:
     pt = sub.add_parser("stats", parents=[common], help="show index statistics")
     pt.set_defaults(func=cmd_stats)
 
-    pfc = sub.add_parser("faces", parents=[common], help="finding faces: on, off, status, scan, forget")
-    pfc.add_argument("action", choices=["on", "off", "status", "scan", "forget"])
+    pfc = sub.add_parser("faces", parents=[common],
+                         help="finding faces: on, off, status, scan, forget, import (names from another index)")
+    pfc.add_argument("action", choices=["on", "off", "status", "scan", "forget", "import"])
+    pfc.add_argument("source", nargs="?", help="import: the other index (its index.sqlite or data folder)")
     pfc.add_argument("--yes", action="store_true", help="confirm `forget`")
+    pfc.add_argument("--dry-run", action="store_true", help="import: only tell what would change")
     pfc.set_defaults(func=cmd_faces)
 
     pst = sub.add_parser("settings", parents=[common], help="library settings: show, or `sail-codes on|off`")
