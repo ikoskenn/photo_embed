@@ -197,3 +197,20 @@ def test_place_words(geo):
     assert found("veneretki hangossa") is None                        # also an ordinary word: needs a capital
     assert found("veneretki Hangossa") == ("Hanko", "Hangossa", "veneretki")
     assert found("lapset Espoon lähellä") == ("Espoo", "Espoon lähellä", "lapset")
+
+
+def test_truncated_jpeg_is_decoded():
+    """A JPEG cut short (the end replaced by zeros, as after a failed copy) is indexed, not failed."""
+    import io
+
+    from PIL import Image
+
+    from photo_embed.images import decode
+
+    buf = io.BytesIO()
+    Image.new("RGB", (640, 480), (200, 30, 30)).save(buf, "JPEG", quality=95)
+    data = buf.getvalue()
+    cut = data[: len(data) * 3 // 4] + bytes(4096)
+    rgb, _ = decode(cut)
+    assert rgb.size == (640, 480) and rgb.getpixel((5, 5))[0] > 150   # the top is still the picture
+    assert rgb.getpixel((5, 475)) == (128, 128, 128)                   # the missing end: grey

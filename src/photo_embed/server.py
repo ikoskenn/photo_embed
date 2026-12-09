@@ -807,6 +807,14 @@ def create_app(cfg: ServerConfig) -> FastAPI:
         wake.set()
         return {"ok": True}
 
+    @app.post("/api/retry")
+    def retry(request: Request):
+        """Queue the files that failed again (this computer only), e.g. after an update that handles them."""
+        require_local(request)
+        n = store().retry_failed()
+        wake.set()
+        return {"queued": n}
+
     def search_json(text: str | None, res) -> dict:
         from .query import to_json
 

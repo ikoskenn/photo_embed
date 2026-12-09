@@ -50,6 +50,8 @@ def test_service_files(tmp_path, monkeypatch):
     assert "WantedBy=default.target" in unit and "PASSWORD" not in unit
     xml = service.task_xml(data, "0.0.0.0", 8765, 60)
     assert "<LogonTrigger>" in xml and "--service" in xml and "<ExecutionTimeLimit>PT0S" in xml
+    xml = service.task_xml(data, "127.0.0.1", 8765, 60, user="PC\\anna")
+    assert "<UserId>PC\\anna</UserId></LogonTrigger>" in xml                # this user's logon: no admin
 
     service._write_env(data, "s3cret")
     assert service.read_env(data) == {"PHOTO_EMBED_PASSWORD": "s3cret"}
@@ -133,3 +135,41 @@ def test_launchd_reinstall_waits_for_the_old_service(tmp_path, monkeypatch):
     out = service._install_launchd(tmp_path / "data", "127.0.0.1", 8799, None, 60)
     assert out.startswith("installed and started")
     assert calls == ["bootout", "print", "print", "print", "print", "bootstrap", "bootstrap"]
+
+
+def test_windows_falls_back_to_run_entry(tmp_path, monkeypatch):
+    """The Task Scheduler refuses (a managed PC): the per-user Run entry starts it at logon instead."""
+    calls, entry = [], {}
+
+    def run(*args):
+        calls.append(args[:2])
+        refused = args[:2] == ("schtasks", "/Create")
+        return types.SimpleNamespace(returncode=1 if refused else 0, stdout="",
+                                     stderr="ERROR: Käyttö estetty." if refused else "")
+
+    def run_entry(value=None, remove=False):
+        if remove:
+            return entry.pop("v", None)
+        if value is not None:
+            entry["v"] = value
+        return entry.get("v")
+
+    started = []
+    monkeypatch.setattr(service, "_run", run)
+    monkeypatch.setattr(service, "_run_entry", run_entry)
+    monkeypatch.setattr(service, "_start_detached", lambda *a: started.append(a))
+    monkeypatch.setattr(service, "_run_entry_data_dir", lambda: None)
+    out = service._install_task(tmp_path, "127.0.0.1", 8765, None, 60)
+    assert "Käyttö estetty" in out and "Run" in out and started
+    assert "--service" in entry["v"] and str(tmp_path) in entry["v"]
+    assert ("schtasks", "/Run") not in calls
+    assert service._status_task().startswith("not installed") is False
+    monkeypatch.setattr(service, "_run", lambda *a: types.SimpleNamespace(returncode=1, stdout="", stderr=""))
+    assert service._uninstall_task() == "stopped and removed the logon entry" and not entry
+
+
+def test_run_entry_data_dir(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(service, "_run_entry", lambda *a, **k:
+                        r'C:\py\pythonw.exe -m photo_embed.cli serve --data "C:\Users\a b\photo-embed" --port 8765')
+    assert service._run_entry_data_dir() == Path(r"C:\Users\a b\photo-embed")

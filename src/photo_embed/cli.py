@@ -598,6 +598,7 @@ def cmd_serve(args) -> None:
     import ipaddress
 
     if args.service:  # started by `service install` (Linux, Windows): password file and log file
+        from . import service
         from .service import read_env
 
         for k, v in read_env(data_dir(args)).items():
@@ -606,6 +607,7 @@ def cmd_serve(args) -> None:
         logs.mkdir(parents=True, exist_ok=True)
         log = open(logs / "server.log", "a", buffering=1, encoding="utf-8")  # noqa: SIM115 - for the process' lifetime
         sys.stdout = sys.stderr = log
+        (data_dir(args) / service.PID_FILE).write_text(str(os.getpid()))  # for `service uninstall`
     password = args.password or os.environ.get("PHOTO_EMBED_PASSWORD")
     try:
         loopback = ipaddress.ip_address(args.host).is_loopback

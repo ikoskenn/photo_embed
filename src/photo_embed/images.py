@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 from pathlib import Path
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageFile, ImageOps
 
 try:
     import pillow_heif
@@ -22,6 +22,9 @@ DATETIME_ORIGINAL = 0x9003
 DATETIME = 0x0132
 
 Image.MAX_IMAGE_PIXELS = 300_000_000  # large panoramas are fine; decompression bombs are not
+# A file cut short (a copy that failed partway, often ending in zero bytes) still has most of the
+# picture: decode what is there, the rest is grey, as photo viewers show it, instead of failing.
+ImageFile.LOAD_TRUNCATED_IMAGES = True
 
 
 def _taken_at(img: Image.Image) -> str | None:

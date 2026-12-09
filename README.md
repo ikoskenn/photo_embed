@@ -113,8 +113,10 @@ logged-in session:
 - **Linux**: a systemd user unit (`~/.config/systemd/user/photo-embed.service`).
   Install also turns on "linger", so it runs without a login and starts at boot
   (if that is refused: `sudo loginctl enable-linger $USER`).
-- **Windows**: a Task Scheduler task run at logon, restarted on failure (less
-  tested than the others).
+- **Windows**: a Task Scheduler task run when you log on, restarted on failure
+  (less tested than the others). Where the Task Scheduler is refused (some
+  managed PCs), a per-user "Run" entry starts it at logon instead; it is then
+  not restarted if it stops.
 
 Logs go to `logs/server.log` in the index folder.
 

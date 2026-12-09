@@ -96,3 +96,21 @@ def test_backup_in_api_and_cli(lib, tmp_path, capsys):
     r = c.patch(f"/api/library/roots/{backup.id}", json={"backup": False}, headers={"X-Photo-Embed": "1"})
     assert r.status_code == 200 and r.json()["backup"] is False
     assert [x["root"] for x in c.get(f"/api/photos/{ids['a']}").json()["copies"]] == ["vanha-kone"]
+
+
+def test_retry_failed_from_the_page(lib, tmp_path):
+    from starlette.testclient import TestClient
+
+    from photo_embed.server import ServerConfig, create_app
+
+    store, _, backup, _ = lib
+    store.enqueue(backup.id, ["broken.jpg"])
+    store.conn.execute("UPDATE jobs SET status = 'failed', attempts = 3, error = 'image file is truncated'")
+    store.commit()
+    app = create_app(ServerConfig(data_dir=tmp_path / "data", model="m", pretrained="p", indexer=False))
+    local = TestClient(app, base_url="http://localhost", client=("127.0.0.1", 5000))
+    remote = TestClient(app, base_url="http://photos.lan", client=("192.168.0.10", 5000))
+    H = {"X-Photo-Embed": "1"}
+    assert remote.post("/api/retry", headers=H).status_code == 403                # this computer only
+    assert local.post("/api/retry", headers=H).json() == {"queued": 1}
+    assert store.conn.execute("SELECT status, attempts FROM jobs").fetchone() == ("pending", 0)

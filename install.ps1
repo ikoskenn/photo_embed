@@ -56,7 +56,10 @@ function Install-PhotoEmbed {
     $Bin = uv tool dir --bin
     $Pe = Join-Path $Bin "photo-embed.exe"
     if (-not (Test-Path $Pe)) { Write-Error "photo-embed was not installed"; return }
-    if (($OrigPath -split ";") -notcontains $Bin) { try { uv tool update-shell *> $null } catch { } }   # on PATH in new windows
+    if (($OrigPath -split ";") -notcontains $Bin) {
+        try { uv tool update-shell *> $null } catch { }   # on PATH in new windows...
+        $env:Path = "$Bin;$env:Path"                        # ...and in this one
+    }
 
     if ($env:PHOTO_EMBED_NO_SERVICE -eq "1") { Say "Installed. Start it with: photo-embed serve"; return }
 

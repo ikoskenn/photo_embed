@@ -888,8 +888,13 @@ async function refreshStatus() {
       ${s.with_gps ? `<div class="sub" style="margin-top:6px">Place names: <a href="https://www.geonames.org" target="_blank" rel="noopener noreferrer">GeoNames</a> (CC BY 4.0), looked up on this computer.</div>` : ""}
       ${s.failed.length ? `<div class="path" style="margin-top:6px">${s.failed.map(f => esc(`${f.root}/${f.path}: ${f.error}`)).join("<br>")}</div>` : ""}
       <div class="row"><button id="rescan">Rescan now</button>
+        ${s.can_manage && s.jobs.failed ? `<button id="retryFailed" title="Try the files that failed again, e.g. after an update">Retry failed (${s.jobs.failed})</button>` : ""}
         ${s.can_manage ? '<button id="manage">Manage folders…</button>' : ""}</div>`;
     $("#rescan").onclick = async () => { await api("/api/rescan", { method: "POST" }); refreshStatus(); };
+    if ($("#retryFailed")) $("#retryFailed").onclick = async () => {
+      try { await api("/api/retry", { method: "POST" }); } catch (e) { alert(e.message); }
+      refreshStatus();
+    };
     if ($("#sailCodes")) $("#sailCodes").onchange = async e => {
       try {
         await api("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" },

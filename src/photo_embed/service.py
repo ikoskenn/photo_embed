@@ -6,7 +6,9 @@ belong to the logged-in session, and the index stays the user's own.
 - macOS: a LaunchAgent. For 24/7 use, enable automatic login so it starts after a power cut.
 - Linux: a systemd user unit. `loginctl enable-linger` (tried at install) keeps it running
   without a login and starts it at boot.
-- Windows: a task run at logon, restarted on failure.
+- Windows: a task run at the user's logon, restarted on failure. Where the Task Scheduler is
+  refused (some managed PCs), the per-user "Run" registry entry instead: started at logon, but not
+  restarted if it stops.
 On Linux and Windows the password (if any) is kept in DATA/service.env (readable only by the
 user), and the server writes its log to DATA/logs/server.log (`serve --service`).
 """
@@ -26,7 +28,9 @@ PLIST = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
 UNIT_NAME = "photo-embed.service"
 UNIT = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "systemd" / "user" / UNIT_NAME
 TASK = "photo-embed"
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"   # HKEY_CURRENT_USER
 ENV_FILE = "service.env"
+PID_FILE = "server.pid"   # written by `serve --service`: lets uninstall stop a server started from RUN_KEY
 
 
 def _platform() -> str:
@@ -71,7 +75,9 @@ def read_env(data_dir: Path) -> dict[str, str]:
 
 
 def _run(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(list(args), capture_output=True, text=True)
+    # console tools on Windows write in the OEM code page ("Käyttö estetty", not "K„ytt” estetty")
+    enc = "oem" if sys.platform.startswith("win") else None
+    return subprocess.run(list(args), capture_output=True, text=True, encoding=enc, errors="replace")
 
 
 def install(data_dir: Path, host: str, port: int, password: str | None, rescan_minutes: float) -> str:
@@ -225,17 +231,28 @@ def _status_systemd() -> str:
 
 # ---- Windows: Task Scheduler ------------------------------------------------------------
 
-def task_xml(data_dir: Path, host: str, port: int, rescan_minutes: float) -> str:
-    from xml.sax.saxutils import escape
+def _windows_user() -> str:
+    dom, user = os.environ.get("USERDOMAIN"), os.environ.get("USERNAME") or ""
+    return f"{dom}\\{user}" if dom else user
 
+
+def _pythonw() -> Path:
     exe = Path(sys.executable)
     quiet = exe.with_name("pythonw.exe")   # no console window
+    return quiet if quiet.exists() else exe
+
+
+def task_xml(data_dir: Path, host: str, port: int, rescan_minutes: float, user: str | None = None) -> str:
+    """At *this user's* logon: a logon trigger without a user (anyone's logon) needs admin rights."""
+    from xml.sax.saxutils import escape
+
+    user = escape(user or _windows_user())
     args = subprocess.list2cmdline([*_serve_args(data_dir, host, port, rescan_minutes), "--service"])
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo><Description>photo-embed photo search</Description></RegistrationInfo>
-  <Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>
-  <Principals><Principal id="Author"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{user}</UserId></LogonTrigger></Triggers>
+  <Principals><Principal id="Author"><UserId>{user}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
   <Settings>
     <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
     <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
@@ -246,7 +263,7 @@ def task_xml(data_dir: Path, host: str, port: int, rescan_minutes: float) -> str
   </Settings>
   <Actions Context="Author">
     <Exec>
-      <Command>{escape(str(quiet if quiet.exists() else exe))}</Command>
+      <Command>{escape(str(_pythonw()))}</Command>
       <Arguments>{escape(args)}</Arguments>
       <WorkingDirectory>{escape(str(data_dir))}</WorkingDirectory>
     </Exec>
@@ -255,28 +272,98 @@ def task_xml(data_dir: Path, host: str, port: int, rescan_minutes: float) -> str
 """
 
 
+def run_command(data_dir: Path, host: str, port: int, rescan_minutes: float) -> str:
+    """The command line of the "Run" registry entry."""
+    return subprocess.list2cmdline([str(_pythonw()), *_serve_args(data_dir, host, port, rescan_minutes), "--service"])
+
+
+def _run_entry(value: str | None = None, remove: bool = False) -> str | None:
+    """Read, set or remove photo-embed's value under HKCU\\...\\Run."""
+    import winreg
+
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+        if remove:
+            try:
+                winreg.DeleteValue(key, TASK)
+            except FileNotFoundError:
+                return None
+            return "removed"
+        if value is not None:
+            winreg.SetValueEx(key, TASK, 0, winreg.REG_SZ, value)
+            return value
+        try:
+            return winreg.QueryValueEx(key, TASK)[0]
+        except FileNotFoundError:
+            return None
+
+
+def _start_detached(data_dir: Path, host: str, port: int, rescan_minutes: float) -> None:
+    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    subprocess.Popen([str(_pythonw()), *_serve_args(data_dir, host, port, rescan_minutes), "--service"],
+                     cwd=str(data_dir), creationflags=flags, close_fds=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def _stop_pid(data_dir: Path | None) -> None:
+    """Stop a server started from the Run entry (its pid in DATA/server.pid)."""
+    if data_dir is None:
+        return
+    pid_file = Path(data_dir) / PID_FILE
+    try:
+        pid = int(pid_file.read_text().strip())
+    except (OSError, ValueError):
+        return
+    listed = _run("tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH").stdout.lower()
+    if "python" in listed:  # not another program that got the number since
+        _run("taskkill", "/PID", str(pid), "/F")
+    pid_file.unlink(missing_ok=True)
+
+
+def _run_entry_data_dir() -> Path | None:
+    cmd = _run_entry() if sys.platform.startswith("win") else None
+    if not cmd:
+        return None
+    parts = cmd.split('"')
+    args = [a for i, part in enumerate(parts) for a in ([part] if i % 2 else part.split())]
+    return Path(args[args.index("--data") + 1]) if "--data" in args else None
+
+
 def _install_task(data_dir: Path, host: str, port: int, password: str | None, rescan_minutes: float) -> str:
     _write_env(data_dir, password)
+    _stop_pid(_run_entry_data_dir())       # a previous install by the Run entry
+    _run_entry(remove=True)
     xml = data_dir / "service-task.xml"
     xml.write_text(task_xml(data_dir, host, port, rescan_minutes), encoding="utf-16")
     _run("schtasks", "/End", "/TN", TASK)
     r = _run("schtasks", "/Create", "/TN", TASK, "/XML", str(xml), "/F")
-    if r.returncode != 0:
-        raise SystemExit(f"schtasks /Create failed: {r.stderr.strip() or r.stdout.strip()}")
-    _run("schtasks", "/Run", "/TN", TASK)
-    return (f"installed and started the scheduled task “{TASK}” (starts at logon)\n  {_url(host, port)}\n"
+    if r.returncode == 0:
+        _run("schtasks", "/Run", "/TN", TASK)
+        return (f"installed and started the scheduled task “{TASK}” (starts when you log on)\n  {_url(host, port)}\n"
+                f"  logs: {data_dir / 'logs' / 'server.log'}")
+    refused = (r.stderr.strip() or r.stdout.strip())
+    _run_entry(run_command(data_dir, host, port, rescan_minutes))
+    _start_detached(data_dir, host, port, rescan_minutes)
+    return (f"started; it starts again when you log on (the Task Scheduler refused: {refused}, so a "
+            f"“Run” entry is used instead; it is not restarted if it stops)\n  {_url(host, port)}\n"
             f"  logs: {data_dir / 'logs' / 'server.log'}")
 
 
 def _uninstall_task() -> str:
     _run("schtasks", "/End", "/TN", TASK)
     r = _run("schtasks", "/Delete", "/TN", TASK, "/F")
-    return f"stopped and removed the task “{TASK}”" if r.returncode == 0 else "service was not installed"
+    data_dir = _run_entry_data_dir()
+    _stop_pid(data_dir)
+    had_entry = _run_entry(remove=True) is not None
+    if r.returncode == 0:
+        return f"stopped and removed the task “{TASK}”"
+    return "stopped and removed the logon entry" if had_entry else "service was not installed"
 
 
 def _status_task() -> str:
     r = _run("schtasks", "/Query", "/TN", TASK, "/V", "/FO", "LIST")
     if r.returncode != 0:
-        return "not installed (photo-embed service install)"
+        cmd = _run_entry()
+        return (f"started at logon from the Run registry entry:\n  {cmd}" if cmd
+                else "not installed (photo-embed service install)")
     keep = ("Status:", "Last Run Time:", "Last Result:", "Next Run Time:")
     return "\n".join([TASK, *[f"  {ln.strip()}" for ln in r.stdout.splitlines() if ln.strip().startswith(keep)]])
