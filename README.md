@@ -56,10 +56,34 @@ folder** to start indexing. Run the same line again to update.
 - The index lives in `~/Library/Application Support/photo-embed` (macOS),
   `~/.local/share/photo-embed` (Linux) or `%LOCALAPPDATA%\photo-embed` (Windows);
   `$PHOTO_EMBED_HOME` or `--data` chooses another folder.
-- Uninstall: `photo-embed service uninstall`, then `uv tool uninstall photo-embed`
-  (the index folder above is kept until you delete it).
 - On macOS, photos in `~/Pictures` or on external drives may need *Full Disk
   Access* for the service's Python (System Settings → Privacy & Security).
+
+### Uninstall
+
+Stop the service and remove the program (your photos are never touched):
+
+```sh
+photo-embed service uninstall
+uv tool uninstall photo-embed
+```
+
+The index (search data, thumbnails, names of people) stays, so a reinstall
+continues where it left off. To delete it too:
+
+```sh
+rm -r ~/Library/Application\ Support/photo-embed     # macOS
+rm -r ~/.local/share/photo-embed                     # Linux
+```
+```powershell
+Remove-Item -Recurse "$env:LOCALAPPDATA\photo-embed"  # Windows
+```
+
+The downloaded models (about 5 GB) are shared caches that other programs may
+use as well: `~/.cache/huggingface` (image search and translation; on Windows
+`%USERPROFILE%\.cache\huggingface`) and `~/.insightface` (faces). Delete them
+to get the space back. uv itself stays as well; to remove it, see
+[uv's docs](https://docs.astral.sh/uv/getting-started/installation/#uninstallation).
 
 ## From source
 
