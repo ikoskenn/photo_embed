@@ -279,8 +279,8 @@ _ROOT_COLS = ("id, name, path, kind, status, status_detail, last_scan_at, last_s
               "paused, skip_dirs, removed_at, backup")
 
 # Shared across Store instances/threads: (db_path, model) -> (generation, matrix, meta, taken_at array,
-# copy aliases)
-_MATRIX_CACHE: dict[tuple[str, str], tuple[int, np.ndarray, list[tuple], np.ndarray, dict[int, int]]] = {}
+# copy aliases, {(image id, content hash): matrix row})
+_MATRIX_CACHE: dict[tuple[str, str], tuple[int, np.ndarray, list[tuple], np.ndarray, dict[int, int], dict]] = {}
 
 
 def shown_copies(rows: list, hash_col: int, id_col: int = 0) -> tuple[list, dict[int, int]]:
@@ -1418,24 +1418,41 @@ class Store:
         with _MATRIX_LOCK:
             cached = _MATRIX_CACHE.get(key)
             if cached and cached[0] == gen:
-                return cached[1:]
+                return cached[1:5]
         rows = self.conn.execute(
-            """SELECT i.id, r.path, i.rel_path, i.thumb, i.taken_at, e.vec, i.content_hash
+            """SELECT i.id, r.path, i.rel_path, i.thumb, i.taken_at, i.content_hash
                FROM images i JOIN roots r ON r.id = i.root_id JOIN embeddings e ON e.image_id = i.id
                WHERE e.model = ? AND i.missing_since IS NULL AND r.removed_at IS NULL
                ORDER BY r.backup, i.id""",
             (model,)).fetchall()
-        rows, aliases = shown_copies(rows, hash_col=6)
+        rows, aliases = shown_copies(rows, hash_col=5)
         rows.sort(key=lambda r: r[0])
+        # vectors: those of the last build again (while indexing the index changes all the time, but
+        # little); only new or changed pictures are read
+        before: dict[tuple[int, str], int] = cached[5] if cached else {}
+        prev = cached[1] if cached else None
+        missing = [r[0] for r in rows if (r[0], r[5]) not in before]
+        fresh: dict[int, bytes] = {}
+        for k in range(0, len(missing), 900):
+            chunk = missing[k:k + 900]
+            fresh.update(self.conn.execute(
+                f"SELECT image_id, vec FROM embeddings WHERE model = ? AND image_id IN ({','.join('?' * len(chunk))})",
+                (model, *chunk)))
         if rows:
-            mat = np.stack([np.frombuffer(r[5], dtype=np.float32) for r in rows])
+            dim = prev.shape[1] if prev is not None and prev.size else len(next(iter(fresh.values()))) // 4
+            mat = np.empty((len(rows), dim), dtype=np.float32)
+            for j, r in enumerate(rows):
+                i = before.get((r[0], r[5]))
+                mat[j] = prev[i] if i is not None else np.frombuffer(fresh[r[0]], dtype=np.float32)
         else:
             mat = np.zeros((0, 0), dtype=np.float32)
-        meta = [(r[0], os.path.join(r[1], r[2]), str(self.data_dir / r[3]) if r[3] else None, r[4])
+        data = str(self.data_dir)
+        meta = [(r[0], os.path.join(r[1], r[2]), os.path.join(data, r[3]) if r[3] else None, r[4])
                 for r in rows]
         taken = np.array([r[4] or "" for r in rows], dtype="U19")
+        where = {(r[0], r[5]): j for j, r in enumerate(rows)}
         with _MATRIX_LOCK:
-            _MATRIX_CACHE[key] = (gen, mat, meta, taken, aliases)
+            _MATRIX_CACHE[key] = (gen, mat, meta, taken, aliases, where)
         return mat, meta, taken, aliases
 
     def copies(self, image_id: int) -> list[dict]:

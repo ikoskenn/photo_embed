@@ -114,3 +114,28 @@ def test_retry_failed_from_the_page(lib, tmp_path):
     assert remote.post("/api/retry", headers=H).status_code == 403                # this computer only
     assert local.post("/api/retry", headers=H).json() == {"queued": 1}
     assert store.conn.execute("SELECT status, attempts FROM jobs").fetchone() == ("pending", 0)
+
+
+def test_search_matrix_reuses_vectors_but_sees_changes(tmp_path):
+    """Rebuilt after every index change (often, while indexing): unchanged pictures keep their vectors,
+    a new picture and a changed file (same image id, new content) are read again."""
+    import numpy as np
+
+    from photo_embed.store import Store
+
+    store = Store(tmp_path / "index.sqlite")
+    root = store.add_root("photos", str(tmp_path))
+    store.set_root_status(root.id, "online")
+    eye = np.eye(4, dtype=np.float32)
+    a = store.upsert_image(root_id=root.id, rel_path="a.jpg", size=1, mtime=0, content_hash="ha")
+    store.put_embedding(a, "m", eye[0])
+    store.commit()
+    mat, meta, _ = store.visible("m")
+    assert [m[0] for m in meta] == [a] and (mat == eye[:1]).all()
+    b = store.upsert_image(root_id=root.id, rel_path="b.jpg", size=1, mtime=0, content_hash="hb")
+    store.put_embedding(b, "m", eye[1])
+    store.upsert_image(root_id=root.id, rel_path="a.jpg", size=2, mtime=1, content_hash="ha2")   # a changed
+    store.put_embedding(a, "m", eye[2])
+    store.commit()
+    mat, meta, _ = store.visible("m")
+    assert [m[0] for m in meta] == [a, b] and (mat == eye[[2, 1]]).all()
