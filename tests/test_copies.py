@@ -139,3 +139,16 @@ def test_search_matrix_reuses_vectors_but_sees_changes(tmp_path):
     store.commit()
     mat, meta, _ = store.visible("m")
     assert [m[0] for m in meta] == [a, b] and (mat == eye[[2, 1]]).all()
+
+
+def test_status_counts_pictures_and_files(tmp_path):
+    """The status says how many pictures (copies once) and how many files."""
+    from photo_embed.store import Store
+
+    store = Store(tmp_path / "index.sqlite")
+    root = store.add_root("photos", str(tmp_path))
+    for name, h in [("a.jpg", "ha"), ("b.jpg", "hb"), ("copy-of-a.jpg", "ha"), ("new.jpg", None)]:
+        store.upsert_image(root_id=root.id, rel_path=name, size=1, mtime=0, content_hash=h)
+    store.commit()
+    st = store.stats()
+    assert (st["images"], st["pictures"]) == (4, 3)

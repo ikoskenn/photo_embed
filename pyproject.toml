@@ -1,6 +1,6 @@
 [project]
 name = "photo-embed"
-version = "0.1.7"
+version = "0.1.8"
 description = "Self-hosted photo search: describe a scene, a person, a place or a sail number and find the photos"
 readme = "README.md"
 license = "MIT"

@@ -468,7 +468,7 @@ def create_app(cfg: ServerConfig) -> FastAPI:
             phase=state.phase, detail=dl.text() if dl else state.detail,
             last_scan_at=state.last_scan_at,
             last_index=state.last_index, last_error=state.last_error,
-            images=st["images"], missing=st["missing"], ocr_with_text=st["ocr_with_text"],
+            images=st["images"], pictures=st["pictures"], missing=st["missing"], ocr_with_text=st["ocr_with_text"],
             with_gps=st["with_gps"], meta_pending=st["meta_pending"], places_error=state.places_error,
             tags=st["tags"], jobs=st["jobs"],
             failed=[dict(root=r, path=p, error=e) for r, p, e in s.failed_jobs(10)],

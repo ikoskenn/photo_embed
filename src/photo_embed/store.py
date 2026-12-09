@@ -1598,6 +1598,9 @@ class Store:
         q = lambda sql: self.conn.execute(sql).fetchall()  # noqa: E731
         return {
             "images": q(f"SELECT COUNT(*) FROM images WHERE missing_since IS NULL AND {_LIVE}")[0][0],
+            # one per picture: identical copies (same content) once; not yet hashed ones each
+            "pictures": q(f"SELECT COUNT(DISTINCT content_hash) + COUNT(*) - COUNT(content_hash) FROM images "
+                          f"WHERE missing_since IS NULL AND {_LIVE}")[0][0],
             "missing": q(f"SELECT COUNT(*) FROM images WHERE missing_since IS NOT NULL AND {_LIVE}")[0][0],
             "undated": q(f"SELECT COUNT(*) FROM images WHERE taken_at IS NULL AND missing_since IS NULL "
                          f"AND {_LIVE}")[0][0],

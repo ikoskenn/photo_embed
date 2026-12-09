@@ -851,7 +851,10 @@ async function refreshStatus() {
     const s = await api("/api/status");
     const offline = s.roots.filter(r => r.status === "offline");
     const pending = (s.jobs.pending || 0) + (s.jobs.running || 0);
-    let cls = "ok", text = `${s.images.toLocaleString()} photos`;
+    // photos: one per picture; files: with the identical copies in other folders
+    let cls = "ok", text = s.pictures != null && s.pictures !== s.images
+      ? `${s.pictures.toLocaleString()} photos (${s.images.toLocaleString()} files)`
+      : `${s.images.toLocaleString()} photos`;
     if (!s.model_ready) {
       cls = s.model_error ? "bad" : "busy";
       text = s.model_error ? "model error"
