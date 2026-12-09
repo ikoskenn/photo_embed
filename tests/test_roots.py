@@ -288,3 +288,34 @@ def test_events_api(client_factory, env):
     assert c.patch(f"/api/events/{first}", json={"title": "x"}).status_code == 403                 # needs the header
     assert c.get("/api/search", params={"q": ""}).status_code == 400                                 # nothing to browse
     assert c.get("/events").status_code == 200
+
+
+def test_images_revalidate_between_indexes(tmp_path):
+    """Two indexes served at the same address (an installed copy after a source checkout): photo 1
+    is a different picture in each, so the browser must not reuse the first one's thumbnail."""
+    from starlette.testclient import TestClient
+
+    from photo_embed.server import ServerConfig, create_app
+
+    def serve(name: str, content: bytes):
+        data = tmp_path / name
+        store = Store(data / "index.sqlite")
+        root = store.add_root("photos", str(tmp_path / "photos"))
+        thumb = data / "thumbs" / f"{name}.jpg"
+        thumb.parent.mkdir(parents=True)
+        thumb.write_bytes(content)
+        assert store.upsert_image(root_id=root.id, rel_path="a.jpg", size=1, mtime=0, content_hash=name,
+                                  thumb=str(thumb)) == 1
+        store.commit()
+        store.close()
+        app = create_app(ServerConfig(data_dir=data, model="m", pretrained="p", indexer=False))
+        return TestClient(app, base_url="http://localhost", client=("127.0.0.1", 5000))
+
+    first = serve("sailing", b"sailing photo").get("/thumbs/1")
+    assert first.content == b"sailing photo" and "no-cache" in first.headers["cache-control"]
+    etag = first.headers["etag"]
+    second = serve("baby", b"baby photo")
+    again = second.get("/thumbs/1", headers={"If-None-Match": etag})   # what the browser kept
+    assert again.status_code == 200 and again.content == b"baby photo"
+    same = second.get("/thumbs/1", headers={"If-None-Match": again.headers["etag"]})
+    assert same.status_code == 304 and same.content == b""

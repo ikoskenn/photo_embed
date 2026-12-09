@@ -1,6 +1,6 @@
 """Faces: finding them in photos (optional; off until turned on).
 
-    photo-embed faces on        # after `uv sync --extra faces`
+    photo-embed faces on        # after `uv sync --extra faces` (installed copy: run the installer again)
     photo-embed faces status
     photo-embed faces off       # stop looking for faces (keeps what was found)
     photo-embed faces forget --yes   # delete all face data
@@ -22,6 +22,7 @@ module only finds and stores faces.
 from __future__ import annotations
 
 import importlib.util
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -37,7 +38,21 @@ DET_SIZE = 1280
 MIN_FACE_PX = 20      # smaller faces can't be recognised anyway
 CROP_SIZE = 160
 CROP_MARGIN = 0.35    # around the box: hair, chin
-INSTALL_HINT = "face recognition is not installed: run `uv sync --extra faces`"
+RAW = "https://raw.githubusercontent.com/ikoskenn/photo_embed/main"
+
+
+def install_command() -> str:
+    """How to add face recognition: the installer again for an installed copy (a uv tool
+    environment; it includes faces by default), `uv sync` in a source checkout."""
+    if not (Path(sys.prefix) / "uv-receipt.toml").exists():
+        return "uv sync --extra faces"
+    if sys.platform.startswith("win"):
+        return f'irm {RAW}/install.ps1 | iex'
+    return f"curl -LsSf {RAW}/install.sh | sh"
+
+
+def install_hint() -> str:
+    return f"face recognition is not installed: run `{install_command()}`"
 
 
 def available() -> bool:
@@ -150,7 +165,7 @@ class FacePass:
         if orphans:
             delete_crops(self.data_dir, store.delete_faces(orphans))
         if not available():
-            self.error = INSTALL_HINT
+            self.error = install_hint()
             return 0
         try:
             n = scan_faces(store, self.data_dir, self.model, should_stop, on_progress=on_progress)

@@ -877,7 +877,7 @@ async function refreshStatus() {
       ${s.faces?.error ? `<div class="warnbox">${esc(s.faces.error)}</div>` : ""}
       ${s.can_manage ? `<div class="sub" style="margin-top:6px"><label title="Face data stays on this computer. To delete it all: photo-embed faces forget --yes">
         <input type="checkbox" id="facesOn" ${s.faces?.enabled ? "checked" : ""} ${s.faces?.installed ? "" : "disabled"}>
-        Find faces in photos</label>${s.faces?.installed ? "" : " <span class=\"k\">(not installed: <code>uv sync --extra faces</code>)</span>"}</div>
+        Find faces in photos</label>${s.faces?.installed ? "" : " <span class=\"k\">(not installed: <code>${esc(s.faces?.install || "uv sync --extra faces")}</code>)</span>"}</div>
         <div class="sub"><label title="Optimist sails show the country code mirrored through the sail; OCR often reads both as one word (MITFIN). With this on, FIN also matches those.">
         <input type="checkbox" id="sailCodes" ${s.settings?.sail_codes ? "checked" : ""}>
         Sailing photos: read country codes seen through the sail (FIN ~ MITFIN)</label></div>` : ""}

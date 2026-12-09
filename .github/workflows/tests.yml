@@ -56,4 +56,5 @@ jobs:
             (photo-embed serve > serve.log 2>&1 &)
             for i in $(seq 1 60); do curl -fs -o /dev/null http://127.0.0.1:8765/ && break; sleep 1; done
           fi
-          curl -fsS http://127.0.0.1:8765/api/status
+          curl -fsS http://127.0.0.1:8765/api/status | tee status.json
+          grep -q '"faces":{"enabled":false,"installed":true' status.json   # installed by default, off

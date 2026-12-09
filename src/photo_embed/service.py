@@ -18,6 +18,7 @@ import plistlib
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 LABEL = "local.photo-embed.server"
@@ -114,19 +115,33 @@ def _install_launchd(data_dir: Path, host: str, port: int, password: str | None,
     }
     PLIST.parent.mkdir(parents=True, exist_ok=True)
     domain = f"gui/{os.getuid()}"
-    _launchctl("bootout", f"{domain}/{LABEL}")  # replace a previous install, if any
+    _bootout_and_wait(domain)  # replace a previous install, if any
     with open(PLIST, "wb") as f:
         plistlib.dump(plist, f)
     os.chmod(PLIST, 0o600)  # may contain the password
-    r = _launchctl("bootstrap", domain, str(PLIST))
-    if r.returncode != 0:
+    for attempt in range(5):  # "Bootstrap failed: 5" while launchd is still letting go of the old one
+        r = _launchctl("bootstrap", domain, str(PLIST))
+        if r.returncode == 0:
+            break
+        time.sleep(1 + attempt)
+    else:
         raise SystemExit(f"launchctl bootstrap failed: {r.stderr.strip() or r.stdout.strip()}")
     return (f"installed and started {LABEL}\n  {_url(host, port)}\n"
             f"  logs: {logs / 'server.log'}\n  plist: {PLIST}")
 
 
+def _bootout_and_wait(domain: str, timeout: float = 15) -> None:
+    """Stop the loaded service, if any, and wait until launchd has removed it: bootout returns
+    before that, and a bootstrap right after it fails."""
+    if _launchctl("bootout", f"{domain}/{LABEL}").returncode != 0:
+        return  # was not loaded
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline and _launchctl("print", f"{domain}/{LABEL}").returncode == 0:
+        time.sleep(0.3)
+
+
 def _uninstall_launchd() -> str:
-    _launchctl("bootout", f"gui/{os.getuid()}/{LABEL}")
+    _bootout_and_wait(f"gui/{os.getuid()}")
     existed = PLIST.exists()
     PLIST.unlink(missing_ok=True)
     return f"stopped and removed {LABEL}" if existed else "service was not installed"

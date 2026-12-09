@@ -95,3 +95,41 @@ def test_default_data_dir(tmp_path, monkeypatch):
     assert default_data_dir() == Path("data")                          # a source checkout keeps ./data
     monkeypatch.setenv("PHOTO_EMBED_HOME", str(tmp_path / "home"))
     assert default_data_dir() == tmp_path / "home"
+
+
+def test_faces_install_hint(tmp_path, monkeypatch):
+    from photo_embed import faces
+
+    monkeypatch.setattr(sys, "prefix", str(tmp_path))
+    assert faces.install_command() == "uv sync --extra faces"                  # a source checkout
+    (tmp_path / "uv-receipt.toml").touch()                                     # installed with the installer
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert faces.install_command().endswith("/install.sh | sh")
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert faces.install_command().startswith("irm ") and faces.install_command().endswith("install.ps1 | iex")
+
+
+def test_launchd_reinstall_waits_for_the_old_service(tmp_path, monkeypatch):
+    """bootout returns before launchd has let go of the old service; a bootstrap right away
+    fails ("Bootstrap failed: 5: Input/output error"), so install waits and retries."""
+    calls = []
+    state = {"lingering": 3, "refuse": 1}
+
+    def launchctl(*args):
+        calls.append(args[0])
+        ok = 0
+        if args[0] == "print":
+            ok = 0 if state["lingering"] > 0 else 113
+            state["lingering"] -= 1
+        elif args[0] == "bootstrap" and (state["lingering"] > 0 or state["refuse"] > 0):
+            state["refuse"] -= 1
+            ok = 5
+        return types.SimpleNamespace(returncode=ok, stdout="", stderr="Bootstrap failed: 5" if ok else "")
+
+    monkeypatch.setattr(service, "_launchctl", launchctl)
+    monkeypatch.setattr(service, "PLIST", tmp_path / "test.plist")
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    monkeypatch.setattr(service.os, "getuid", lambda: 501, raising=False)
+    out = service._install_launchd(tmp_path / "data", "127.0.0.1", 8799, None, 60)
+    assert out.startswith("installed and started")
+    assert calls == ["bootout", "print", "print", "print", "print", "bootstrap", "bootstrap"]

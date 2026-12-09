@@ -4,8 +4,8 @@
 #   powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/ikoskenn/photo_embed/main/install.ps1 | iex"
 #
 # Run it again to update. Settings (environment variables, e.g. $env:PHOTO_EMBED_PORT = "8766"):
-#   PHOTO_EMBED_FACES=1        also install face recognition (InsightFace; needs the Visual C++
-#                              build tools; non-commercial models)
+#   PHOTO_EMBED_FACES=0        leave out face recognition (InsightFace; its models are for
+#                              non-commercial use; it stays off until turned on in the web page)
 #   PHOTO_EMBED_PORT=8765      the port of the web page
 #   PHOTO_EMBED_SOURCE=...     a version (v0.2.0), a branch (main), an archive URL or a local folder;
 #                              default: the latest release, else main
@@ -46,7 +46,7 @@ function Install-PhotoEmbed {
     } else {
         $Spec = "https://github.com/$Repo/archive/refs/heads/$Source.zip"
     }
-    $Extra = if ($env:PHOTO_EMBED_FACES -eq "1") { "[faces]" } else { "" }
+    $Extra = if ($env:PHOTO_EMBED_FACES -eq "0") { "" } else { "[faces]" }
 
     # 3. photo-embed itself. --torch-backend auto: the CUDA build of PyTorch with an NVIDIA driver,
     #    else the (much smaller) CPU build.

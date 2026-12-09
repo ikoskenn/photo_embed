@@ -47,9 +47,10 @@ otherwise the smaller CPU build; Apple silicon uses its GPU), starts it as a
 background service at login and opens <http://127.0.0.1:8765>. There, **Add a
 folder** to start indexing. Run the same line again to update.
 
-- With face recognition: `PHOTO_EMBED_FACES=1` before `sh` (`curl … | PHOTO_EMBED_FACES=1 sh`;
-  in PowerShell `$env:PHOTO_EMBED_FACES = "1"` first). On Windows InsightFace
-  needs the Visual C++ build tools.
+- Face recognition is installed too, but stays off until you turn on "Find faces
+  in photos" in the status panel ([Faces](#faces-optional-off-by-default)). To
+  leave it out: `PHOTO_EMBED_FACES=0` (`curl … | PHOTO_EMBED_FACES=0 sh`; in
+  PowerShell `$env:PHOTO_EMBED_FACES = "0"` first).
 - Another port: `PHOTO_EMBED_PORT=8766`. Other settings are listed at the top of
   `install.sh` / `install.ps1`.
 - The index lives in `~/Library/Application Support/photo-embed` (macOS),
@@ -174,6 +175,10 @@ Each photo is read once. Work is skipped when its result already exists:
 re-queues failed ones.
 
 ## Faces (optional, off by default)
+
+Installed with the one-line installer: already there; turn on "Find faces in
+photos" in the status panel. (An older install without it: run the installer
+again.) From source:
 
 ```sh
 uv sync --extra faces          # installs InsightFace + ONNX Runtime (a plain `uv sync` removes them again)

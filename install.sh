@@ -5,7 +5,8 @@
 #   curl -LsSf https://raw.githubusercontent.com/ikoskenn/photo_embed/main/install.sh | sh
 #
 # Run it again to update. Settings (environment variables):
-#   PHOTO_EMBED_FACES=1        also install face recognition (InsightFace; non-commercial models)
+#   PHOTO_EMBED_FACES=0        leave out face recognition (InsightFace; its models are for
+#                              non-commercial use; it stays off until turned on in the web page)
 #   PHOTO_EMBED_PORT=8765      the port of the web page
 #   PHOTO_EMBED_SOURCE=...     a version (v0.2.0), a branch (main), an archive URL or a local folder;
 #                              default: the latest release, else main
@@ -53,8 +54,8 @@ else
     esac
     WHAT="$SOURCE"
 fi
-EXTRA=""
-[ "${PHOTO_EMBED_FACES:-}" = "1" ] && EXTRA="[faces]"
+EXTRA="[faces]"
+[ "${PHOTO_EMBED_FACES:-1}" = "0" ] && EXTRA=""
 
 # 3. photo-embed itself. --torch-backend auto: the CUDA build of PyTorch with an NVIDIA driver,
 #    else the (much smaller) CPU build; Apple silicon always uses its GPU.

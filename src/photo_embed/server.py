@@ -10,6 +10,7 @@ Threads:
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import secrets
@@ -457,10 +458,10 @@ def create_app(cfg: ServerConfig) -> FastAPI:
         )
 
     def faces_status(s) -> dict:
-        from .faces import MODEL, available
+        from .faces import MODEL, available, install_command
 
         if not s.faces_enabled():
-            return dict(enabled=False, installed=available())
+            return dict(enabled=False, installed=available(), install=install_command())
         return dict(enabled=True, installed=available(), error=state.faces_error, **s.face_stats(MODEL))
 
     # ---- library folders (only from this computer) ---------------------------------
@@ -604,11 +605,11 @@ def create_app(cfg: ServerConfig) -> FastAPI:
     @app.post("/api/faces")
     def set_faces(body: FacesIn, request: Request):
         """Turn finding faces on or off (this computer only)."""
-        from .faces import INSTALL_HINT, available
+        from .faces import available, install_hint
 
         require_local(request)
         if body.enabled and not available():
-            raise HTTPException(400, INSTALL_HINT)
+            raise HTTPException(400, install_hint())
         s = store()
         s.set_faces_enabled(body.enabled)
         wake.set()
@@ -778,13 +779,13 @@ def create_app(cfg: ServerConfig) -> FastAPI:
         return {"ok": True}
 
     @app.get("/faces/crop/{face_id}")
-    def face_crop(face_id: int):
+    def face_crop(face_id: int, request: Request):
         from .faces import crop_path
 
         path = crop_path(cfg.data_dir, face_id)
         if not path.exists():
             raise HTTPException(404, "no such face")
-        return cached_file(path, max_age=7 * 86400)
+        return cached_file(path, request)
 
     @app.post("/api/settings")
     def set_settings(body: SettingsIn, request: Request):
@@ -911,18 +912,27 @@ def create_app(cfg: ServerConfig) -> FastAPI:
 
     # ---- images ------------------------------------------------------------------
 
-    def cached_file(path: Path, max_age: int = 86400) -> FileResponse:
-        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": f"private, max-age={max_age}"})
+    def cached_file(path: Path, request: Request, **kw) -> Response:
+        """An image the browser may keep but must check again each time ("no-cache"; answered with
+        304 Not Modified when unchanged). Its URL names a photo by number, and the same number can
+        be another photo later: another index served at this address, a photo removed and its
+        number reused, an edited file."""
+        st = path.stat()
+        etag = '"' + hashlib.md5(f"{path}|{st.st_mtime_ns}|{st.st_size}".encode()).hexdigest()[:20] + '"'
+        headers = {"Cache-Control": "private, no-cache", "ETag": etag}
+        if etag in [t.strip() for t in request.headers.get("if-none-match", "").split(",")]:
+            return Response(status_code=304, headers=headers)
+        return FileResponse(path, headers=headers, **({"media_type": "image/jpeg"} | kw))
 
     @app.get("/thumbs/{image_id}")
-    def thumb(image_id: int):
+    def thumb(image_id: int, request: Request):
         p = store().photo(image_id)
         if p is None or not p["thumb"] or not Path(p["thumb"]).exists():
             raise HTTPException(404, "no thumbnail")
-        return cached_file(Path(p["thumb"]))
+        return cached_file(Path(p["thumb"]), request)
 
     @app.get("/preview/{image_id}")
-    def preview(image_id: int):
+    def preview(image_id: int, request: Request):
         s = store()
         p = s.photo(image_id)
         if p is None:
@@ -930,25 +940,25 @@ def create_app(cfg: ServerConfig) -> FastAPI:
         if p["content_hash"]:
             dest = cfg.data_dir / images.thumb_rel_path(p["content_hash"]).replace("thumbs/", "previews/", 1)
             if dest.exists():
-                return cached_file(dest)
+                return cached_file(dest, request)
             src = s.original_path(image_id)
             if src and os.path.exists(src):
                 try:
                     rgb, _ = images.open_rgb(Path(src))
                     images.save_resized(rgb, dest, images.PREVIEW_SIZE, quality=85)
-                    return cached_file(dest)
+                    return cached_file(dest, request)
                 except Exception:
                     pass
         if p["thumb"] and Path(p["thumb"]).exists():  # original offline: fall back to the thumbnail
-            return cached_file(Path(p["thumb"]), max_age=60)
+            return cached_file(Path(p["thumb"]), request)
         raise HTTPException(404, "original not available")
 
     @app.get("/original/{image_id}")
-    def original(image_id: int):
+    def original(image_id: int, request: Request):
         src = store().original_path(image_id)
         if not src or not os.path.exists(src):
             raise HTTPException(404, "original not available (library offline?)")
-        return FileResponse(src, filename=os.path.basename(src))
+        return cached_file(Path(src), request, media_type=None, filename=os.path.basename(src))
 
     @app.exception_handler(Exception)
     async def unexpected(request: Request, exc: Exception):

@@ -469,12 +469,12 @@ def cmd_text(args) -> None:
 
 
 def cmd_faces(args) -> None:
-    from .faces import INSTALL_HINT, MODEL, FaceModel, available, delete_crops, scan_faces
+    from .faces import MODEL, FaceModel, available, delete_crops, install_hint, scan_faces
 
     store = open_store(args)
     if args.action == "on":
         if not available():
-            raise SystemExit(INSTALL_HINT)
+            raise SystemExit(install_hint())
         store.set_faces_enabled(True)
         print("faces: on. The server looks for faces in the background (all photos once; new ones after "
               "indexing).\nModel: InsightFace buffalo_l, downloaded on first use (~280 MB). Its pretrained models "
@@ -491,7 +491,7 @@ def cmd_faces(args) -> None:
         print(f"faces: off; {len(ids)} faces deleted")
     elif args.action == "scan":  # in the foreground, e.g. without the server
         if not available():
-            raise SystemExit(INSTALL_HINT)
+            raise SystemExit(install_hint())
         from tqdm import tqdm
 
         from .indexer import IndexerLock
@@ -516,7 +516,7 @@ def cmd_faces(args) -> None:
     st = store.face_stats(MODEL)
     print(f"faces {'on' if store.faces_enabled() else 'off'}: {st['faces']} faces in {st['with_faces']} of "
           f"{st['scanned']} photos looked at; {st['pending']} photos to go"
-          + ("" if available() else f"\n({INSTALL_HINT})"))
+          + ("" if available() else f"\n({install_hint()})"))
 
 
 def cmd_settings(args) -> None:
