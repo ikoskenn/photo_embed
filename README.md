@@ -56,6 +56,9 @@ folder** to start indexing. Run the same line again to update.
 - The index lives in `~/Library/Application Support/photo-embed` (macOS),
   `~/.local/share/photo-embed` (Linux) or `%LOCALAPPDATA%\photo-embed` (Windows);
   `$PHOTO_EMBED_HOME` or `--data` chooses another folder.
+- On Windows, PyTorch needs a recent Microsoft Visual C++ runtime (14.40 or
+  newer). If it is missing or older, the installer installs Microsoft's
+  (Windows asks for permission once).
 - On macOS, photos in `~/Pictures` or on external drives may need *Full Disk
   Access* for the service's Python (System Settings → Privacy & Security).
 

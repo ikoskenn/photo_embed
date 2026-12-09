@@ -85,9 +85,34 @@ function Install-PhotoEmbed {
         $env:Path = "$Bin;$env:Path"   # ...and here, when run as .\install.ps1 (the one-liner is its own PowerShell)
         $NewWindow = "To use the photo-embed command, open a new PowerShell window (this one doesn't know it yet)."
     }
+    # 5. the Microsoft Visual C++ runtime PyTorch needs: 14.40 or newer (older ones lack
+    #    libomp140.x86_64.dll; "Error loading ...\torch\lib\shm.dll or one of its dependencies").
+    #    Installing it asks for administrator approval once.
+    $Sys = Join-Path $env:WINDIR "System32"
+    function Test-VcRuntime {
+        $dll = Join-Path $Sys "msvcp140.dll"
+        if (-not (Test-Path $dll) -or -not (Test-Path (Join-Path $Sys "libomp140.x86_64.dll"))) { return $false }
+        $v = (Get-Item $dll).VersionInfo
+        return ($v.FileMajorPart -gt 14) -or ($v.FileMajorPart -eq 14 -and $v.FileMinorPart -ge 40)
+    }
+    if (-not (Test-VcRuntime)) {
+        Say "Installing the Microsoft Visual C++ runtime that PyTorch needs (Windows asks for permission)"
+        $Redist = Join-Path $env:TEMP "vc_redist.x64.exe"
+        try {
+            Invoke-WebRequest -UseBasicParsing "https://aka.ms/vs/17/release/vc_redist.x64.exe" -OutFile $Redist
+            $p = Start-Process $Redist -ArgumentList "/install", "/passive", "/norestart" -Verb RunAs -Wait -PassThru
+            if ($p.ExitCode -notin 0, 1638, 3010) { Say "The runtime installer ended with code $($p.ExitCode)" }
+        } catch { Say "Could not install it: $($_.Exception.Message)" }
+        if (-not (Test-VcRuntime)) {
+            Write-Error ("photo-embed needs the Microsoft Visual C++ runtime 14.40 or newer: install it from " +
+                         "https://aka.ms/vs/17/release/vc_redist.x64.exe and run this installer again")
+            return
+        }
+    }
+
     if ($env:PHOTO_EMBED_NO_SERVICE -eq "1") { Say "Installed. Start it with: & `"$Pe`" serve"; if ($NewWindow) { Say $NewWindow }; return }
 
-    # 5. the background task (Task Scheduler, at logon), then the browser
+    # 6. the background task (Task Scheduler, at logon), then the browser
     Say "Starting photo-embed in the background"
     & $Pe service install --port $Port
     if ($LASTEXITCODE -ne 0) {
