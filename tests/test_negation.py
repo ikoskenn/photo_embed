@@ -144,7 +144,7 @@ def test_inflected_names(store, rules):
     res = run_search(store, FakeEmbedder(), "boat Espoossa", 10)      # boost: the Espoo folder first
     assert names(store, res.hits)[0] == "girl_espoo" and res.mode == "boosted"
 
-    # the language set to English: no Finnish forms ("marine" isn't "Maria"), as typed only
+    # the language set to English: no Finnish forms ("marine" isn't "Marina"), as typed only
     assert run_search(store, FakeEmbedder(), "boat Espoossa", 10, lang="en").query.forms == {}
     assert run_search(store, FakeEmbedder(), "boat Espoo", 10, lang="en").mode == "boosted"
     assert "espoossa (espoo)" in res.note

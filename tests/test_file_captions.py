@@ -66,7 +66,7 @@ def xp(text):   # Windows' XP* tags: UTF-16LE bytes, zero-terminated
     (jpeg(sub={USER_COMMENT: b"\0" * 64}), None),
     (jpeg(sub={USER_COMMENT: b"METADATA-START\x8cUU\xde\xad\xbe\xef" + bytes(range(1, 40))}), None),
     (jpeg(sub={USER_COMMENT: b"ASCII\0\0\0" + "†".encode() * 20}), None),
-    (jpeg({DESC: "Pysäköinti finnavia".encode()}), "Pysäköinti finnavia"),   # UTF-8 bytes (a phone)
+    (jpeg({DESC: "Pysäköinti satamassa".encode()}), "Pysäköinti satamassa"),   # UTF-8 bytes (a phone)
     (jpeg({DESC: "Çeşme harbour".encode()}), "Çeşme harbour"),
     (jpeg({DESC: "Ääni".encode("latin-1")}), "Ääni"),                              # real Latin-1 stays
     (jpeg({DESC: "Muokattu Nokian muokkaussovelluksella"}), None),                 # a phone editor's note
