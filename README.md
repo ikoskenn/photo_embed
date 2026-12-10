@@ -349,6 +349,13 @@ search> ocr: /nas/shared/photo/some/IMG_1234.jpg
 - **Scores** are raw cosine similarities. For text queries they're low
   (~0.05–0.15) and not comparable across queries, so results are ranked, not
   thresholded.
+- **Speed**: most pages answer in tenths of a second. Some results are
+  cached and worked out again after changes: probable matches (~0.4 s on
+  ~40k faces) and events. After you name faces they are recomputed in the
+  background right away. Every response has a `Server-Timing` header (browser
+  developer tools → Network → Timing) saying what took the time, and API
+  requests taking 0.5 s or more are written to the log
+  (`slow: GET /api/people/3/profile 1.01s (events 0.19s, probable 0.45s)`).
 - **Formats**: JPEG, PNG, HEIC/HEIF, WebP, TIFF, BMP, GIF. EXIF orientation is
   applied. The capture date comes from EXIF, or else from a date in the file or
   folder name (`IMG_20250602_…`, `2025-06-02 Hanko/`).

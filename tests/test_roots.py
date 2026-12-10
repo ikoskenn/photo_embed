@@ -170,7 +170,9 @@ def test_people_api(client_factory, env):
                                           "leftover": ids[1:]}, headers=H).json()
     g = c.get("/api/people/groups", params={"small": True}).json()
     assert g["groups"][0]["suggest"]["name"] == "Anna"                       # the deselected one looks like Anna
-    h = c.get("/api/people/groups", params={"small": True, "hide_suggested": True}).json()
+    resp = c.get("/api/people/groups", params={"small": True, "hide_suggested": True})
+    assert "total;dur=" in resp.headers["server-timing"]
+    h = resp.json()
     assert h["total"] == 0 and h["hidden"] == 1                                # it is on Suggestions instead
     people = c.get("/api/people").json()
     assert people["people"][0]["name"] == "Anna" and people["counts"]["named"] == 1

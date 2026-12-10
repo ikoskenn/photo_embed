@@ -22,6 +22,7 @@ from datetime import datetime
 
 import numpy as np
 
+from . import timing
 from .facets import town
 from .geo import distance_km
 
@@ -161,7 +162,8 @@ def compute(store) -> Events:
         hit = _CACHE.get(path)
         if hit and hit[0] == key:
             return hit[1]
-    out = _compute(store)
+    with timing.span("events"):
+        out = _compute(store)
     with _LOCK:
         _CACHE[path] = (key, out)
     return out

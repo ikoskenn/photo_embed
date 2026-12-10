@@ -26,7 +26,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 
-from . import images, themes
+from . import images, themes, timing
 from .geo import PLACE_VERSION
 from .store import PURGE_DAYS, Store
 from . import version as _version
@@ -193,6 +193,26 @@ def create_app(cfg: ServerConfig) -> FastAPI:
                 return Response("authentication required", status_code=401,
                                 headers={"WWW-Authenticate": 'Basic realm="photo-embed"'})
             return await call_next(request)
+
+    # Where the time goes: a Server-Timing header on every response (browser developer tools,
+    # Network → Timing), slow API requests in the log. After faces are named or changed, the probable
+    # matches are worked out again in the background right away.
+    @app.middleware("http")
+    async def timed(request: Request, call_next):
+        spans = timing.start()
+        t = time.perf_counter()
+        response = await call_next(request)
+        took = time.perf_counter() - t
+        response.headers["Server-Timing"] = timing.header(spans, took)
+        path = request.url.path
+        if took >= timing.SLOW and path.startswith("/api/"):
+            extra = timing.summary(spans)
+            print(f"slow: {request.method} {path} {took:.2f}s" + (f" ({extra})" if extra else ""), flush=True)
+        if (request.method != "GET" and response.status_code < 400
+                and (path.startswith("/api/people") or path.startswith("/api/faces"))):
+            from .people import warm
+            warm(db_path)
+        return response
 
     # Changing requests must carry a custom header. Browsers only send one cross-site after a CORS
     # preflight, which this server never approves, so other web pages can't make changes here.

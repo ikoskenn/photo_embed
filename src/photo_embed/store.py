@@ -25,6 +25,7 @@ from pathlib import Path
 
 import numpy as np
 
+from . import timing
 from .library import nfc, resolve_path
 
 SCHEMA_VERSION = 10
@@ -1496,6 +1497,10 @@ class Store:
             cached = _MATRIX_CACHE.get(key)
             if cached and cached[0] == gen:
                 return cached[1:5]
+        with timing.span("photos"):
+            return self._build_visible(model, gen, key, cached)
+
+    def _build_visible(self, model: str, gen, key, cached) -> tuple:
         rows = self.conn.execute(
             """SELECT i.id, r.path, i.rel_path, i.thumb, i.taken_at, i.content_hash
                FROM images i JOIN roots r ON r.id = i.root_id JOIN embeddings e ON e.image_id = i.id

@@ -18,6 +18,7 @@ from datetime import datetime
 
 import numpy as np
 
+from . import timing
 from .people import plain_name
 
 THRESHOLD = 0.02
@@ -163,6 +164,12 @@ def compute(store, embedder) -> PhotoThemes | None:
         hit = _CACHE.get(key)
         if hit and hit.generation == gen:
             return hit
+    with timing.span("themes"):
+        return _compute(store, embedder, cal, gen, key)
+
+
+def _compute(store, embedder, cal, gen, key) -> PhotoThemes:
+    with _LOCK:
         text = _TEXT.get(embedder.key)
     if text is None:
         text = embedder.embed_texts([f"a photo of {v[2]}" for v in VOCAB]).astype(np.float32)

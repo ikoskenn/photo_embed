@@ -225,3 +225,44 @@ def test_scan_leaves_the_database_writable_while_detecting(tmp_path):
             return super().find(rgb)
 
     assert faces.scan_faces(store, tmp_path / "data", Probe()) == 3 and len(writes) == 3
+
+
+def test_probable_matches_same_as_brute_force(tmp_path):
+    """The fast way (top-3 mean only where the single closest face reaches the threshold) gives what
+    scoring every person for every face gives, "not them" answers included."""
+    from photo_embed.people import Suggester, compute_probable
+
+    rng = np.random.default_rng(1)
+    store = library(tmp_path, n=120)
+    centers = [person_vec(k) for k in range(5)]
+    for h in range(120):
+        v = centers[h % 5] + rng.normal(0, 0.045, 512).astype(np.float32)   # similarities around the limits
+        store.put_faces(f"h{h}", faces.MODEL, [((0.1, 0.1, 0.5, 0.5), 0.9, v / np.linalg.norm(v))])
+    store.commit()
+    ids = store.face_vectors()[0].tolist()
+    for k in range(4):                                             # person 4 stays unnamed
+        pid = store.person_id(f"P{k}")
+        store.label_faces([i for n, i in enumerate(ids[:60]) if n % 5 == k][: 1 + 3 * k], "named", pid)
+    store.commit()
+    unnamed = store.face_vectors("status IS NULL")[0].tolist()
+    store.reject_faces(unnamed[:4], store.person_id("P1", create=False))
+    store.commit()
+
+    sugg = Suggester.load(store)
+    uid, uemb = store.face_vectors("status IS NULL")
+    for thr in (0.3, 0.45, 0.5):
+        want = {}
+        for fid, v in zip(uid.tolist(), uemb):
+            sims = sugg.emb @ v
+            best = None
+            for pid in sugg.people:
+                if int(pid) in sugg.rejects.get(fid, set()):
+                    continue
+                s = float(np.sort(sims[sugg.person_ids == pid])[-3:].mean())
+                if best is None or s > best[1]:
+                    best = (int(pid), s)
+            if best and best[1] >= thr:
+                want[fid] = (best[0], round(best[1], 3))
+        got = {f: (p, s) for f, (p, s, _) in compute_probable(store, threshold=thr).by_face.items()}
+        assert got.keys() == want.keys() and len(got) > 5
+        assert all(got[f][0] == want[f][0] and abs(got[f][1] - want[f][1]) < 1e-3 for f in got)

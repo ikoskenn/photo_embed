@@ -16,8 +16,11 @@ import re
 import threading
 import time
 from collections import defaultdict
+from pathlib import Path
 
 import numpy as np
+
+from . import timing
 
 GROUP_SIM = 0.45      # cosine similarity for "looks like the same person" when grouping
 SUGGEST_SIM = 0.40    # group ↔ named person, for pre-filling the name
@@ -145,6 +148,10 @@ class Groups:
             self._groups = [g for g in groups if len(g)] + [np.array([i]) for i in out if int(i) in self._ids]
 
     def _regroup(self, store, min_px: int) -> None:
+        with timing.span("grouping"):
+            self._regroup_now(store, min_px)
+
+    def _regroup_now(self, store, min_px: int) -> None:
         ids, emb = store.face_vectors("status IS NULL")
         px = store.face_px(ids)
         keep = np.array([px.get(int(i), 0) >= min_px for i in ids], dtype=bool) if len(ids) else np.zeros(0, bool)
@@ -184,38 +191,51 @@ class Probable:
 
 
 def compute_probable(store, threshold: float = None, top: int = 3, chunk: int = 2048) -> Probable:
+    """Each unnamed face's most likely person: the mean similarity to their `top` most similar named
+    faces, kept if at least `threshold`. That mean is never above the single most similar face, so it
+    is only worked out where that one alone reaches the threshold (the result is the same, much faster)."""
     threshold = REVIEW_SIM if threshold is None else threshold
-    sugg = Suggester.load(store)
-    if not len(sugg.emb):
-        return Probable({})
-    ids, emb = store.face_vectors("status IS NULL")
-    hashes = dict(store.conn.execute("SELECT id, content_hash FROM faces WHERE status IS NULL").fetchall())
-    columns = {int(p): np.flatnonzero(sugg.person_ids == p) for p in sugg.people}
-    refused = defaultdict(list)                      # person -> faces the user said aren't them
-    for fid, pids in sugg.rejects.items():
-        for pid in pids:
-            refused[pid].append(fid)
-    by_face: dict[int, tuple[int, float, str]] = {}
-    for s in range(0, len(ids), chunk):
-        part = ids[s:s + chunk]
-        sims = emb[s:s + chunk] @ sugg.emb.T
-        best = np.full(len(sims), -1.0)
-        who = np.full(len(sims), -1)
-        for pid, cols in columns.items():
-            k = min(top, len(cols))
-            score = -np.partition(-sims[:, cols], k - 1, axis=1)[:, :k].mean(axis=1)
-            if refused.get(pid):
-                score[np.isin(part, refused[pid])] = -1.0   # then the next most similar person counts
-            better = score > best
-            best[better], who[better] = score[better], pid
-        for row in np.flatnonzero(best >= threshold):
-            fid = int(part[row])
-            by_face[fid] = (int(who[row]), round(float(best[row]), 3), hashes[fid])
-    return Probable(by_face)
+    with timing.span("probable"):
+        sugg = Suggester.load(store)
+        if not len(sugg.emb):
+            return Probable({})
+        ids, emb = store.face_vectors("status IS NULL")
+        hashes = dict(store.conn.execute("SELECT id, content_hash FROM faces WHERE status IS NULL").fetchall())
+        order = np.argsort(sugg.person_ids, kind="stable")   # each person's named faces side by side
+        ref, owner = sugg.emb[order], sugg.person_ids[order]
+        starts = np.flatnonzero(np.r_[True, owner[1:] != owner[:-1]])
+        ends = np.r_[starts[1:], len(owner)]
+        persons = owner[starts]                              # ascending, as before: ties go to the lowest id
+        column = {int(p): j for j, p in enumerate(persons)}
+        refused = defaultdict(list)                          # face -> columns of people it isn't
+        for fid, pids in sugg.rejects.items():
+            refused[fid] = [column[p] for p in pids if p in column]
+        by_face: dict[int, tuple[int, float, str]] = {}
+        for s in range(0, len(ids), chunk):
+            part = ids[s:s + chunk]
+            sims = emb[s:s + chunk] @ ref.T
+            closest = np.maximum.reduceat(sims, starts, axis=1)          # faces x people
+            for row, fid in enumerate(part.tolist()):
+                if fid in refused:
+                    closest[row, refused[fid]] = -1.0
+            score = np.full(closest.shape, -1.0)
+            rows, cols = np.nonzero(closest >= threshold)
+            for j in np.unique(cols):
+                r = rows[cols == j]
+                k = min(top, int(ends[j] - starts[j]))
+                block = sims[r, starts[j]:ends[j]]
+                score[r, j] = -np.partition(-block, k - 1, axis=1)[:, :k].mean(axis=1)
+            best = score.max(axis=1)
+            who = persons[score.argmax(axis=1)]
+            for row in np.flatnonzero(best >= threshold):
+                fid = int(part[row])
+                by_face[fid] = (int(who[row]), round(float(best[row]), 3), hashes[fid])
+        return Probable(by_face)
 
 
 def probable(store) -> Probable:
-    """compute_probable(), cached: again after any naming, and every PROBABLY_REFRESH s while new faces come."""
+    """compute_probable(), cached: again after any naming, and every PROBABLY_REFRESH s while new faces
+    come. One computation at a time: a request arriving meanwhile waits for it (and gets its result)."""
     top, labels = store.faces_version().split(":")
     with _probable_lock:
         hit = _probable_cache.get(str(store.db_path))
@@ -224,3 +244,42 @@ def probable(store) -> Probable:
         result = compute_probable(store)
         _probable_cache[str(store.db_path)] = (labels, top, time.time(), result)
         return result
+
+
+_warming: dict[str, str] = {}     # db path -> "running" / "again"
+_warm_lock = threading.Lock()
+
+
+def warm(db_path) -> None:
+    """Work the probable matches (and events) out again in the background now, after naming faces, so
+    the next page that needs them doesn't wait for it. Asked again while running: once more when done."""
+    from . import events
+    from .store import Store
+
+    path = str(db_path)
+    with _warm_lock:
+        if path in _warming:
+            _warming[path] = "again"
+            return
+        _warming[path] = "running"
+
+    def run():
+        try:
+            while True:
+                s = Store(Path(path))
+                try:
+                    probable(s)
+                    events.compute(s)           # events show who is in them: changed too
+                finally:
+                    s.close()
+                with _warm_lock:
+                    if _warming[path] != "again":
+                        del _warming[path]
+                        return
+                    _warming[path] = "running"
+        except Exception as e:                  # the next request computes them itself
+            print(f"probable matches not worked out in the background: {e}", flush=True)
+            with _warm_lock:
+                _warming.pop(path, None)
+
+    threading.Thread(target=run, name="probable-warm", daemon=True).start()
