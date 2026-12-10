@@ -79,11 +79,13 @@
   .tl { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; margin: 6px 0 4px; }
   .tl figure { margin: 0; cursor: pointer; }
   .tl img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; display: block; background: var(--line); }
+  .tl img.prob { outline: 2px dashed var(--muted); outline-offset: -2px; }
   .tl figcaption { font-size: 12px; color: var(--muted); text-align: center; margin-top: 3px; }
   .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin: 14px 0; }
   .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
   .card h3 { margin: 0 0 8px; font-size: 13px; font-weight: 650; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
   .card .row { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+  .card .row .gchip { white-space: nowrap; }
   .card .row .n { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
   .card .row img { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; background: var(--line); }
   .card .none { color: var(--muted); font-size: 13px; }
@@ -381,7 +383,9 @@ async function showSplits() {
 
 // ---- a person's profile: timeline, people often with, activities, places, events, years ------
 
-const searchLink = refine => "/#r=" + encodeURIComponent(JSON.stringify(refine));
+// with probable matches (remembered): the profile and its search links also count unnamed faces recognised as them
+const withProbable = () => localStorage.getItem("profileProbable") !== "0";   // on unless turned off
+const searchLink = refine => "/#r=" + encodeURIComponent(JSON.stringify(refine)) + (withProbable() ? "&probable=1" : "");
 const yearSpan = (a, b) => !a ? "" : a.slice(0, 4) === b.slice(0, 4) ? a.slice(0, 4) : `${a.slice(0, 4)}–${b.slice(0, 4)}`;
 
 function profileHtml(p, id) {
@@ -394,9 +398,11 @@ function profileHtml(p, id) {
       <div class="yaxis"><span>${p.years[0].year}</span><span>${p.years[p.years.length - 1].year}</span></div>` : "";
   return `
     ${p.timeline.length ? `<div class="bar" style="margin-bottom:4px"><b>Over the years</b>
-      ${p.timeline.length > 1 ? '<button id="play" title="The faces one after another">▶ Play</button>' : ""}</div>
+      ${p.timeline.length > 1 ? '<button id="play" title="The faces one after another">▶ Play</button>' : ""}
+      ${p.timeline.some(t => t.probable) ? '<span class="sub">dashed: probably them, not named yet</span>' : ""}</div>
       <div class="tl">${p.timeline.map((t, i) => `<figure data-i="${i}" title="Show the photo">
-        <img src="/faces/crop/${t.face_id}" alt=""><figcaption>${esc(month(t.taken))}${t.date_source === "filename" ? "?" : ""}</figcaption></figure>`).join("")}</div>`
+        <img src="/faces/crop/${t.face_id}" alt=""${t.probable ? ' class="prob" title="Probably them (not named yet)"' : ""}><figcaption>${
+          esc(month(t.taken))}${t.date_source === "filename" ? "?" : ""}</figcaption></figure>`).join("")}</div>`
       : `<div class="sub">No dated photos yet.</div>`}
     <div class="cards">
       ${card("Often with", p.together.map(o => `<div class="row">
@@ -426,7 +432,7 @@ function playFaces(timeline) {
 
 async function showPerson(id) {
   const [d, p] = await Promise.all([api(`/api/people/${id}/faces?limit=1000`),
-                                    api(`/api/people/${id}/profile`).catch(() => null)]);
+                                    api(`/api/people/${id}/profile${withProbable() ? "?probable=1" : ""}`).catch(() => null)]);
   st.tab = "people"; st.person = d.person; st.faces = d.faces; tabs();
   const pp = p ? p.person : {};
   $("#main").innerHTML = `
@@ -434,10 +440,13 @@ async function showPerson(id) {
     <div class="ptop">
       ${pp.cover ? `<img src="/faces/crop/${pp.cover}" alt="">` : ""}
       <div><h2>${esc(d.person.name)}</h2>
-        <div class="sub">${p ? `${pp.photos} photos${pp.first ? " · " + yearSpan(pp.first, pp.last) : ""}` : `${d.total} faces`}
+        <div class="sub">${p ? `${pp.photos} photos${pp.probable ? ` (${pp.probable} of them probably)` : ""}${
+          pp.first ? " · " + yearSpan(pp.first, pp.last) : ""}` : `${d.total} faces`}
           ${d.person.note ? ` · <i>${esc(d.person.note)}</i>` : ""}</div>
         ${(d.person.groups || []).length ? `<div class="gchips" style="padding:4px 0 0">${d.person.groups.map(g => `<span class="gchip">${esc(g)}</span>`).join("")}</div>` : ""}</div>
-      <div class="acts"><a href="${searchLink({ people: [id] })}">All photos →</a>
+      <div class="acts"><label class="sub" title="Also count unnamed faces recognised as them, as in search">
+          <input type="checkbox" id="profProb" ${withProbable() ? "checked" : ""}> include probable matches</label>
+        <a href="${searchLink({ people: [id] })}">All photos →</a>
         <button id="editToggle">Edit</button> <button id="facesToggle">Faces (${d.total})</button></div>
     </div>
     <a href="#suggest=${id}" id="suggLink" style="display:none"></a>
@@ -475,6 +484,7 @@ async function showPerson(id) {
   const toggle = (btn, box) => $(btn).onclick = () => { $(box).hidden = !$(box).hidden; $(btn).classList.toggle("on", !$(box).hidden);
                                                       if (!$(box).hidden) $(box).scrollIntoView({ behavior: "smooth", block: "nearest" }); };
   toggle("#editToggle", "#editBox"); toggle("#facesToggle", "#facesBox");
+  $("#profProb").onchange = e => { localStorage.setItem("profileProbable", e.target.checked ? "1" : "0"); showPerson(id); };
   if (st.showFaces) { $("#facesBox").hidden = false; $("#facesToggle").classList.add("on"); st.showFaces = false; }
   if (p) {
     document.querySelectorAll(".tl figure").forEach(el => el.onclick = () => showPhoto(p.timeline[+el.dataset.i]));

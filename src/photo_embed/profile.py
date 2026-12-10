@@ -40,22 +40,46 @@ def _year_fraction(taken: str) -> float | None:
     return d.year + (d.timetuple().tm_yday - 1) / 366
 
 
-def pictures(store, person_id: int) -> list[dict]:
+PROBABLE_WEIGHT = 0.8   # a probable face is picked for the timeline only when clearly better
+
+
+def probable_faces(probable, person_id: int) -> list[int]:
+    """Unnamed faces that are probably this person (as "Include probable matches" in search)."""
+    from .people import PROBABLY_SIM
+
+    if probable is None:
+        return []
+    return [f for f, (p, sim, _) in probable.by_face.items() if p == person_id and sim >= PROBABLY_SIM]
+
+
+def pictures(store, person_id: int, extra: list[int] = ()) -> list[dict]:
     """The person's photos, one per picture (a copy in a backup folder gives way, as in search):
-    image id, date, date source, place and the best face of the person in it."""
-    faces = store.conn.execute(
-        """SELECT f.id, f.content_hash, f.score,
+    image id, date, date source, place and the best face of the person in it. `extra`: unnamed faces
+    probably theirs, counted too (`probable` marks the pictures only they bring)."""
+    rows = store.conn.execute(
+        """SELECT f.id, f.content_hash, f.score, f.status = 'named',
                   (SELECT count(*) FROM faces g WHERE g.content_hash = f.content_hash
                     AND coalesce(g.status, '') NOT IN ('notface')) AS n
            FROM faces f WHERE f.person_id = ? AND f.status = 'named'""", (person_id,)).fetchall()
-    if not faces:
+    extra = [int(f) for f in extra]
+    for k in range(0, len(extra), 900):
+        chunk = extra[k:k + 900]
+        rows += store.conn.execute(
+            f"""SELECT f.id, f.content_hash, f.score, 0,
+                       (SELECT count(*) FROM faces g WHERE g.content_hash = f.content_hash
+                         AND coalesce(g.status, '') NOT IN ('notface')) AS n
+                FROM faces f WHERE f.id IN ({",".join("?" * len(chunk))}) AND f.status IS NULL""", chunk).fetchall()
+    if not rows:
         return []
-    px = store.face_px([f[0] for f in faces])
+    px = store.face_px([f[0] for f in rows])
     best: dict[str, tuple] = {}
-    for fid, h, score, n in faces:
-        quality = score * min(px.get(fid, 0), GOOD_PX) / (1 + 0.15 * max(0, n - 1))
+    named_in: set[str] = set()
+    for fid, h, score, named, n in rows:
+        quality = score * min(px.get(fid, 0), GOOD_PX) / (1 + 0.15 * max(0, n - 1)) * (1 if named else PROBABLE_WEIGHT)
+        if named:
+            named_in.add(h)
         if h not in best or quality > best[h][1]:
-            best[h] = (fid, quality)
+            best[h] = (fid, quality, bool(named))
     hashes = list(best)
     shown: dict[str, tuple] = {}
     for k in range(0, len(hashes), 900):
@@ -67,7 +91,8 @@ def pictures(store, person_id: int) -> list[dict]:
                       AND r.removed_at IS NULL ORDER BY r.backup, i.id""", chunk):
             shown.setdefault(h, (iid, taken, source, place))
     return [dict(image_id=shown[h][0], hash=h, taken=shown[h][1], date_source=shown[h][2], place=shown[h][3],
-                 face_id=best[h][0], quality=best[h][1]) for h in hashes if h in shown]
+                 face_id=best[h][0], quality=best[h][1], probable=h not in named_in, face_named=best[h][2])
+            for h in hashes if h in shown]
 
 
 def timeline(pics: list[dict], n: int = TIMELINE) -> list[dict]:
@@ -86,7 +111,8 @@ def timeline(pics: list[dict], n: int = TIMELINE) -> list[dict]:
         score = p["quality"] * (1 - 0.6 * min(1.0, off))
         if k not in slots or score > slots[k][0]:
             slots[k] = (score, p)
-    return [dict(face_id=p["face_id"], image_id=p["image_id"], taken=p["taken"], date_source=p["date_source"])
+    return [dict(face_id=p["face_id"], image_id=p["image_id"], taken=p["taken"], date_source=p["date_source"],
+                 probable=not p.get("face_named", True))
             for _, (_, p) in sorted(slots.items())]
 
 
@@ -97,19 +123,23 @@ def _cover(store, person_id: int) -> int | None:
     return row[0] if row else None
 
 
-def together(store, person_id: int, pics: list[dict], n: int = TOGETHER) -> list[dict]:
-    """The people most often named in the same photos: [{id, name, photos, share, cover}]."""
+def together(store, person_id: int, pics: list[dict], n: int = TOGETHER, probable=None) -> list[dict]:
+    """The people most often in the same photos (named there, and with `probable` also probably
+    there): [{id, name, photos, share, cover}]."""
     if not pics:
         return []
     hashes = [p["hash"] for p in pics]
-    counts: Counter = Counter()
+    present: dict[str, set[int]] = {h: set() for h in hashes}
     for k in range(0, len(hashes), 900):
         chunk = hashes[k:k + 900]
-        for pid, c in store.conn.execute(
-                f"""SELECT person_id, count(DISTINCT content_hash) FROM faces
-                    WHERE content_hash IN ({",".join("?" * len(chunk))}) AND status = 'named' AND person_id != ?
-                    GROUP BY person_id""", (*chunk, person_id)):
-            counts[pid] += c
+        for h, pid in store.conn.execute(
+                f"""SELECT content_hash, person_id FROM faces
+                    WHERE content_hash IN ({",".join("?" * len(chunk))}) AND status = 'named'""", chunk):
+            present[h].add(pid)
+    if probable is not None:
+        for h in hashes:
+            present[h].update(probable.by_hash.get(h, {}))
+    counts: Counter = Counter(pid for who in present.values() for pid in who if pid != person_id)
     names = dict(store.person_names())
     return [dict(id=pid, name=names[pid], photos=c, share=round(c / len(pics), 3), cover=_cover(store, pid))
             for pid, c in counts.most_common() if pid in names][:n]
@@ -177,14 +207,18 @@ def years(pics: list[dict]) -> list[dict]:
     return [dict(year=y, photos=counts.get(str(y), 0)) for y in range(lo, hi + 1)]
 
 
-def profile(store, person_id: int, pt=None, ev=None) -> dict | None:
+def profile(store, person_id: int, pt=None, ev=None, probable=None) -> dict | None:
+    """`probable` (people.Probable): also count the unnamed faces that are probably them, and the
+    people probably in the same photos."""
     person = store.person(person_id)
     if person is None:
         return None
-    pics = pictures(store, person_id)
+    pics = pictures(store, person_id, probable_faces(probable, person_id))
     dates = sorted(p["taken"] for p in pics if p["taken"])
     return dict(
         person=dict(person, cover=_cover(store, person_id), photos=len(pics), first=dates[0] if dates else None,
-                    last=dates[-1] if dates else None, undated=len(pics) - len(dates)),
-        timeline=timeline(pics), together=together(store, person_id, pics), activities=activities(store, pt, pics),
+                    last=dates[-1] if dates else None, undated=len(pics) - len(dates),
+                    probable=sum(p["probable"] for p in pics)),
+        timeline=timeline(pics), together=together(store, person_id, pics, probable=probable),
+        activities=activities(store, pt, pics),
         places=places(pics), events=events(ev, pics), years=years(pics))

@@ -279,7 +279,9 @@ deselected ones as "not them": they aren't suggested as that person again.
 the years they appear in (▶ Play shows them one after another), the people most
 often in the same photos, their most frequent activities (marked "more than
 others" when clearly more common than for people in general), places, events
-and trips, and photos per year; each opens a search. Editing the name, note and
+and trips, and photos per year; each opens a search. "Include probable matches"
+(on unless you turn it off) also counts the unnamed faces recognised as them, as in search;
+in the timeline those faces have a dashed frame. Editing the name, note and
 groups, and fixing their faces, are behind Edit and Faces.
 
 **In the photo view**, "People in this photo" lists every face (hover one to

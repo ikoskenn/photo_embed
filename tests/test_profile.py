@@ -70,3 +70,24 @@ def test_profile_api(tmp_path):
         d = c.get(f"/api/people/{anna}/profile").json()
         assert d["person"]["name"] == "Anna" and all("box" in t and "image_id" in t for t in d["timeline"])
         assert c.get("/api/people/999/profile").status_code == 404
+
+
+def test_profile_with_probable(tmp_path):
+    """An unnamed face very like Anna counts with probable matches on, and is marked."""
+    from photo_embed.people import Probable
+
+    store, ids = library(tmp_path)
+    anna = store.person_id("Anna", create=False)
+    bert = store.person_id("Bert", create=False)
+    v = np.eye(512, dtype=np.float32)
+    store.upsert_image(root_id=1, rel_path="new.jpg", size=1, mtime=0, content_hash="hn", taken_at="2030-02-02")
+    fa, fb = store.put_faces("hn", faces.MODEL, [((0.1, 0.1, 0.3, 0.4), 0.9, v[0]), ((0.5, 0.1, 0.3, 0.4), 0.9, v[1])])
+    store.commit()
+    prob = Probable({fa: (anna, 0.9, "hn"), fb: (bert, 0.9, "hn")})
+    assert profile.profile(store, anna)["person"]["photos"] == 6
+    p = profile.profile(store, anna, probable=prob)
+    assert p["person"]["photos"] == 7 and p["person"]["probable"] == 1 and p["person"]["last"].startswith("2030")
+    assert p["timeline"][-1]["probable"] and not p["timeline"][0]["probable"]
+    assert [(o["name"], o["photos"]) for o in p["together"]] == [("Bert", 4)]   # probably together there too
+    low = Probable({fa: (anna, 0.3, "hn")})                                    # too unsure: not counted
+    assert profile.profile(store, anna, probable=low)["person"]["photos"] == 6

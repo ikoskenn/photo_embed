@@ -768,12 +768,15 @@ def create_app(cfg: ServerConfig) -> FastAPI:
         return {"ok": True}
 
     @app.get("/api/people/{person_id}/profile")
-    def person_profile(person_id: int):
-        """Timeline, people often with, activities, places, events and photos per year."""
+    def person_profile(person_id: int, probable: bool = False):
+        """Timeline, people often with, activities, places, events and photos per year; `probable`:
+        also the photos where they are probably (unnamed faces recognised as them)."""
         from . import events, profile
+        from .people import probable as probable_matches
 
         s = store()
-        out = profile.profile(s, person_id, pt=photo_themes(s), ev=events.compute(s))
+        out = profile.profile(s, person_id, pt=photo_themes(s), ev=events.compute(s),
+                              probable=probable_matches(s) if probable else None)
         if out is None:
             raise HTTPException(404, "no such person")
         info = {f["id"]: f for f in faces_json(s, [t["face_id"] for t in out["timeline"]])}
