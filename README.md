@@ -308,7 +308,7 @@ suggestions). A name that is also an ordinary word ("onni", "kirsi") needs a
 capital. Results show 👤 who is in each photo; the photo view links to each
 person's page.
 
-**Include probable matches** (a checkbox next to the 👤 chip, off by default):
+**Include probable matches** (a checkbox next to the 👤 chip; on unless you turn it off, and the choice is remembered):
 also photos with unnamed faces that look very much like someone (similarity
 ≥ 0.50 to their closest named faces; on the faces named so far that finds 98%
 of them, and gave a name to 1 of 400 strangers). These are marked "Venla?" and

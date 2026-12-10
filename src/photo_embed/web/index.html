@@ -245,7 +245,9 @@
 <script>
 const $ = (s) => document.querySelector(s);
 const noRefine = () => ({ people: [], groups: [], period: null, places: [], folders: [], events: [], themes: [] });
-const state = { refine: noRefine(), refineNames: {}, facetsOpen: localStorage.getItem("facets") !== "0", mode: null, query: "", lang: "auto", dates: true, probable: false, unlocated: false, similarTo: null, k: 60, hits: [], hidden: [], hiddenTotal: 0, index: -1, near: null };
+// "include probable matches": on unless turned off; the choice is remembered
+const probableDefault = () => localStorage.getItem("probable") !== "0";
+const state = { refine: noRefine(), refineNames: {}, facetsOpen: localStorage.getItem("facets") !== "0", mode: null, query: "", lang: "auto", dates: true, probable: probableDefault(), unlocated: false, similarTo: null, k: 60, hits: [], hidden: [], hiddenTotal: 0, index: -1, near: null };
 const shown = () => state.hits.concat(state.hidden);  // the detail view pages through both
 
 function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
@@ -296,7 +298,7 @@ async function runSearch(push = true, keepRefine = false) {
 function pushSearchState() {
   if (!state.query && !refined()) { history.pushState({}, "", location.pathname); return; }  // nothing left: the start
   history.pushState({}, "", `#q=${encodeURIComponent(state.query)}&lang=${state.lang}${state.dates ? "" : "&dates=0"}${
-    state.probable ? "&probable=1" : ""}${state.unlocated ? "&unlocated=1" : ""}${refined() ? `&r=${encodeURIComponent(JSON.stringify(state.refine))}` : ""}`);
+    `&probable=${state.probable ? 1 : 0}`}${state.unlocated ? "&unlocated=1" : ""}${refined() ? `&r=${encodeURIComponent(JSON.stringify(state.refine))}` : ""}`);
 }
 const refined = () => { const r = state.refine; return !!(r.people.length || r.groups.length || r.period || r.places.length || r.folders.length || r.events.length || r.themes.length); };
 function setRefine(change) { Object.assign(state.refine, change); state.k = 60; pushSearchState(); load(); }
@@ -306,7 +308,7 @@ function rerun() {
   showStart(); history.pushState({}, "", location.pathname);
 }
 function setDates(on) { state.dates = on; state.k = 60; pushSearchState(); load(); }
-function setProbable(on) { state.probable = on; state.k = 60; pushSearchState(); load(); }
+function setProbable(on) { state.probable = on; localStorage.setItem("probable", on ? "1" : "0"); state.k = 60; pushSearchState(); load(); }
 function setUnlocated(on) { state.unlocated = on; state.k = 60; pushSearchState(); load(); }
 async function runSimilar(id, name) {
   Object.assign(state, { mode: "similar", similarTo: { id, name }, k: 60 });
@@ -1184,7 +1186,7 @@ function fromHash() {
   if (params.get("q") || params.get("r")) {
     $("#q").value = params.get("q") || ""; $("#lang").value = params.get("lang") || localStorage.getItem("lang") || "auto";
     state.dates = params.get("dates") !== "0";
-    state.probable = params.get("probable") === "1";
+    state.probable = params.has("probable") ? params.get("probable") === "1" : probableDefault();
     state.unlocated = params.get("unlocated") === "1";
     try { state.refine = { ...noRefine(), ...JSON.parse(params.get("r") || "{}") }; } catch { state.refine = noRefine(); }
     runSearch(false, true);

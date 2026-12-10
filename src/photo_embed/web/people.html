@@ -404,7 +404,7 @@ async function showSplits() {
 
 // with probable matches (remembered): the profile and its search links also count unnamed faces recognised as them
 const withProbable = () => localStorage.getItem("profileProbable") !== "0";   // on unless turned off
-const searchLink = refine => "/#r=" + encodeURIComponent(JSON.stringify(refine)) + (withProbable() ? "&probable=1" : "");
+const searchLink = refine => "/#r=" + encodeURIComponent(JSON.stringify(refine)) + `&probable=${withProbable() ? 1 : 0}`;
 const yearSpan = (a, b) => !a ? "" : a.slice(0, 4) === b.slice(0, 4) ? a.slice(0, 4) : `${a.slice(0, 4)}–${b.slice(0, 4)}`;
 
 function profileHtml(p, id) {
