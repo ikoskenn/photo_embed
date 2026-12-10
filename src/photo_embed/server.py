@@ -339,8 +339,11 @@ def create_app(cfg: ServerConfig) -> FastAPI:
                         def face_progress(n, found):
                             state.detail = f"{n} photos, {found} faces"
 
+                        def face_rating():
+                            state.phase, state.detail = "rating faces", "for the timelines and covers"
+
                         face_pass.run(bg, should_stop=lambda: stop.is_set() or wake.is_set() or time.time() > until,
-                                      on_progress=face_progress)
+                                      on_progress=face_progress, on_rating=face_rating)
                         state.faces_error = face_pass.error
                     finally:
                         lock.release()
@@ -502,7 +505,10 @@ def create_app(cfg: ServerConfig) -> FastAPI:
 
         if not s.faces_enabled():
             return dict(enabled=False, installed=available(), install=install_command())
-        return dict(enabled=True, installed=available(), error=state.faces_error, **s.face_stats(MODEL))
+        to_rate = (s.conn.execute("""SELECT count(*) FROM faces f LEFT JOIN face_quality q ON q.face_id = f.id
+                                       WHERE q.face_id IS NULL AND coalesce(f.status, '') != 'notface'""").fetchone()[0]
+                   if state.phase == "rating faces" else 0)
+        return dict(enabled=True, installed=available(), error=state.faces_error, to_rate=to_rate, **s.face_stats(MODEL))
 
     # ---- library folders (only from this computer) ---------------------------------
 
@@ -673,7 +679,13 @@ def create_app(cfg: ServerConfig) -> FastAPI:
     @app.get("/api/people")
     def people_list():
         s = store()
-        return dict(people=s.people(), counts=s.face_counts(), enabled=s.faces_enabled(),
+        from .profile import covers
+
+        people = s.people()
+        cover = covers(s)                         # a good, recent face (see facequality)
+        for p in people:
+            p["cover"] = cover.get(p["id"], p["cover"])
+        return dict(people=people, counts=s.face_counts(), enabled=s.faces_enabled(),
                     groups=[dict(name=g, count=n) for g, n in s.person_groups()],
                     splits=sum(1 for x in s.name_splits() if not x["conflict"]))
 

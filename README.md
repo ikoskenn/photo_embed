@@ -281,7 +281,13 @@ often in the same photos, their most frequent activities (marked "more than
 others" when clearly more common than for people in general), places, events
 and trips, and photos per year; each opens a search. "Include probable matches"
 (on unless you turn it off) also counts the unnamed faces recognised as them, as in search;
-in the timeline those faces have a dashed frame. Editing the name, note and
+in the timeline those faces have a dashed frame. The faces shown (the timeline,
+and each person's picture on the People page) are chosen for quality: size,
+light, sharpness, the face straight on and level (from the eye, nose and mouth
+points), and how typical it is of the person at the time (sunglasses, closed
+eyes and grimaces count less); a person's picture prefers their recent photos.
+Each face is rated once in the background after faces are found ("rating
+faces" in the status). Editing the name, note and
 groups, and fixing their faces, are behind Edit and Faces.
 
 **In the photo view**, "People in this photo" lists every face (hover one to

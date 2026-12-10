@@ -20,6 +20,9 @@ from datetime import datetime
 
 import numpy as np
 
+from .facequality import factor as face_factor
+from .facequality import typicality, typicality_factor
+
 TIMELINE = 10
 TOGETHER = 8
 ACTIVITIES = 6
@@ -72,10 +75,12 @@ def pictures(store, person_id: int, extra: list[int] = ()) -> list[dict]:
     if not rows:
         return []
     px = store.face_px([f[0] for f in rows])
+    rated = store.face_quality([f[0] for f in rows])
     best: dict[str, tuple] = {}
     named_in: set[str] = set()
     for fid, h, score, named, n in rows:
-        quality = score * min(px.get(fid, 0), GOOD_PX) / (1 + 0.15 * max(0, n - 1)) * (1 if named else PROBABLE_WEIGHT)
+        quality = (score * min(px.get(fid, 0), GOOD_PX) / (1 + 0.15 * max(0, n - 1)) * (1 if named else PROBABLE_WEIGHT)
+                   * face_factor(rated.get(fid)))   # light, sharpness, tilt and turn
         if named:
             named_in.add(h)
         if h not in best or quality > best[h][1]:
@@ -90,9 +95,21 @@ def pictures(store, person_id: int, extra: list[int] = ()) -> list[dict]:
                     WHERE i.content_hash IN ({",".join("?" * len(chunk))}) AND i.missing_since IS NULL
                       AND r.removed_at IS NULL ORDER BY r.backup, i.id""", chunk):
             shown.setdefault(h, (iid, taken, source, place))
-    return [dict(image_id=shown[h][0], hash=h, taken=shown[h][1], date_source=shown[h][2], place=shown[h][3],
+    pics = [dict(image_id=shown[h][0], hash=h, taken=shown[h][1], date_source=shown[h][2], place=shown[h][3],
                  face_id=best[h][0], quality=best[h][1], probable=h not in named_in, face_named=best[h][2])
             for h in hashes if h in shown]
+    # how like their other faces of the time each is (sunglasses, eyes closed, a grimace: less)
+    typ = typicality(store.face_embeddings([p["face_id"] for p in pics]), np.array([_day(p["taken"]) for p in pics]))
+    for p, t in zip(pics, typ):
+        p["quality"] *= typicality_factor(float(t))
+    return pics
+
+
+def _day(taken) -> float:
+    try:
+        return float(datetime.fromisoformat(str(taken)[:10]).toordinal())
+    except (TypeError, ValueError):
+        return float("nan")
 
 
 def timeline(pics: list[dict], n: int = TIMELINE) -> list[dict]:
@@ -116,11 +133,64 @@ def timeline(pics: list[dict], n: int = TIMELINE) -> list[dict]:
             for _, (_, p) in sorted(slots.items())]
 
 
+RECENT_DAYS = 2 * 365   # a cover from their last two years (how they look now) when one is good enough
+OLDER_WEIGHT = 0.55     # older faces count this much (by 6 years older; less before that)
+
+
+def covers(store, person_ids=None) -> dict[int, int]:
+    """person id -> the face shown for them: a good face picture (size, confidence, light,
+    sharpness, straight on; see facequality), preferring recent photos."""
+    from datetime import date
+
+    where, args = "", ()
+    if person_ids is not None:
+        person_ids = [int(p) for p in person_ids]
+        if not person_ids:
+            return {}
+        where, args = f" AND f.person_id IN ({','.join('?' * len(person_ids))})", tuple(person_ids)
+    rows = store.conn.execute(
+        f"""SELECT f.id, f.person_id, f.score,
+                   (SELECT max(i.taken_at) FROM images i WHERE i.content_hash = f.content_hash)
+            FROM faces f WHERE f.status = 'named'{where}""", args).fetchall()
+    px = store.face_px([r[0] for r in rows])
+    rated = store.face_quality([r[0] for r in rows])
+
+    def day(t):
+        try:
+            return date.fromisoformat(t[:10]).toordinal()
+        except (TypeError, ValueError):
+            return None
+
+    last: dict[int, int] = {}
+    days = {}
+    for fid, pid, _, taken in rows:
+        days[fid] = d = day(taken)
+        if d is not None and d > last.get(pid, 0):
+            last[pid] = d
+    typ: dict[int, float] = {}
+    by_person: dict[int, list[int]] = {}
+    for fid, pid, _, _ in rows:
+        by_person.setdefault(pid, []).append(fid)
+    for pid, fids in by_person.items():
+        t = typicality(store.face_embeddings(fids),
+                       np.array([np.nan if days[f] is None else float(days[f]) for f in fids]))
+        typ.update(zip(fids, (float(x) for x in t)))
+    best: dict[int, tuple[float, int]] = {}
+    for fid, pid, score, _ in rows:
+        q = score * min(px.get(fid, 0), GOOD_PX) * face_factor(rated.get(fid)) * typicality_factor(typ.get(fid))
+        d = days[fid]
+        if d is None:
+            q *= OLDER_WEIGHT
+        elif pid in last and last[pid] - d > RECENT_DAYS:
+            years = (last[pid] - d - RECENT_DAYS) / 365
+            q *= max(OLDER_WEIGHT, 1 - (1 - OLDER_WEIGHT) * years / 4)
+        if pid not in best or q > best[pid][0]:
+            best[pid] = (q, fid)
+    return {pid: fid for pid, (_, fid) in best.items()}
+
+
 def _cover(store, person_id: int) -> int | None:
-    """The face shown for a person (as on the People page: the clearest, largest)."""
-    row = store.conn.execute("""SELECT id FROM faces WHERE person_id = ? AND status = 'named'
-                                ORDER BY score * w DESC LIMIT 1""", (person_id,)).fetchone()
-    return row[0] if row else None
+    return covers(store, [person_id]).get(int(person_id))
 
 
 def together(store, person_id: int, pics: list[dict], n: int = TOGETHER, probable=None) -> list[dict]:
@@ -141,8 +211,10 @@ def together(store, person_id: int, pics: list[dict], n: int = TOGETHER, probabl
             present[h].update(probable.by_hash.get(h, {}))
     counts: Counter = Counter(pid for who in present.values() for pid in who if pid != person_id)
     names = dict(store.person_names())
-    return [dict(id=pid, name=names[pid], photos=c, share=round(c / len(pics), 3), cover=_cover(store, pid))
-            for pid, c in counts.most_common() if pid in names][:n]
+    top = [(pid, c) for pid, c in counts.most_common() if pid in names][:n]
+    cover = covers(store, [pid for pid, _ in top])
+    return [dict(id=pid, name=names[pid], photos=c, share=round(c / len(pics), 3), cover=cover.get(pid))
+            for pid, c in top]
 
 
 def activities(store, pt, pics: list[dict], n: int = ACTIVITIES) -> list[dict]:

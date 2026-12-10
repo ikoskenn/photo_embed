@@ -168,9 +168,9 @@ class FacePass:
         self.error: str | None = None
 
     def pending(self, store) -> bool:
-        return store.faces_enabled() and bool(store.images_needing_faces(1, MODEL))
+        return store.faces_enabled() and bool(store.images_needing_faces(1, MODEL) or store.faces_needing_quality(1))
 
-    def run(self, store, should_stop: Callable[[], bool], on_progress=None) -> int:
+    def run(self, store, should_stop: Callable[[], bool], on_progress=None, on_rating=None) -> int:
         orphans = store.orphan_face_ids()
         if orphans:
             delete_crops(self.data_dir, store.delete_faces(orphans))
@@ -180,6 +180,12 @@ class FacePass:
             return 0
         try:
             n = scan_faces(store, self.data_dir, self.model, should_stop, on_progress=on_progress)
+            if not should_stop():   # then how good each face picture is (for the timeline, covers)
+                from .facequality import detector, rate_faces
+
+                if on_rating is not None:
+                    on_rating()
+                rate_faces(store, self.data_dir, detector(self.model), should_stop)
             self.error = None
             return n
         except Exception as e:  # e.g. the model download failed: try again on the next round

@@ -868,6 +868,7 @@ async function refreshStatus() {
     else if (pending) { cls = "busy"; text += ` · indexing ${pending}`; }
     else if (s.phase === "scanning" || s.phase === "indexing") { cls = "busy"; text += " · checking folders…"; }
     else if (s.phase === "finding faces") { cls = "busy"; text += ` · finding faces (${s.faces.pending} to go)`; }
+    else if (s.phase === "rating faces") { cls = "busy"; text += ` · rating faces (${(s.faces.to_rate || 0).toLocaleString()} to go)`; }
     $("#statusPill .dot").className = "dot " + cls;
     $("#statusText").textContent = text;
     $("#statusPanel").innerHTML = `

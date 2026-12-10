@@ -141,6 +141,13 @@ CREATE TABLE IF NOT EXISTS person_groups (  -- the owner's groups of people ("pu
     name      TEXT NOT NULL COLLATE NOCASE,
     PRIMARY KEY (person_id, name)
 );
+CREATE TABLE IF NOT EXISTS face_quality (   -- how good the face picture is (facequality.py)
+    face_id  INTEGER PRIMARY KEY,
+    found    INTEGER,                     -- the face points were found on it; NULL: no picture
+    roll     REAL, yaw REAL,              -- tilt in degrees; turn: nose off the eye middle, in eye distances
+    bright   REAL, contrast REAL, sharp REAL,
+    kps      BLOB                         -- float32 5×2: eyes, nose, mouth corners, 0..1 on the face picture
+);
 CREATE TABLE IF NOT EXISTS face_rejects (   -- "this face is not that person" (kept for suggestions)
     face_id   INTEGER NOT NULL,
     person_id INTEGER NOT NULL,
@@ -957,6 +964,37 @@ class Store:
             "SELECT id FROM faces WHERE content_hash NOT IN (SELECT content_hash FROM images "
             "WHERE content_hash IS NOT NULL)")]
 
+    def faces_needing_quality(self, limit: int) -> list[int]:
+        """Faces (not "not a face") whose picture isn't measured yet, newest first."""
+        return [r[0] for r in self.conn.execute(
+            """SELECT f.id FROM faces f LEFT JOIN face_quality q ON q.face_id = f.id
+               WHERE q.face_id IS NULL AND coalesce(f.status, '') != 'notface' ORDER BY f.id DESC LIMIT ?""",
+            (limit,))]
+
+    def put_face_quality(self, rows: list[tuple[int, dict | None]]) -> None:
+        """(face id, facequality.measure() or None when there's no picture)."""
+        self.conn.executemany(
+            "INSERT OR REPLACE INTO face_quality VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [(int(fid), None, None, None, None, None, None, None) if q is None else
+             (int(fid), int(q["found"]), q["roll"], q["yaw"], q["bright"], q["contrast"], q["sharp"],
+              None if q["kps"] is None else np.asarray(q["kps"], dtype=np.float32).tobytes())
+             for fid, q in rows])
+
+    def face_quality(self, ids) -> dict[int, dict]:
+        """face id -> measures (as facequality.measure(), with `pitch` from the points), for those measured."""
+        from . import facequality
+
+        ids = [int(i) for i in ids]
+        out: dict[int, dict] = {}
+        for k in range(0, len(ids), 900):
+            chunk = ids[k:k + 900]
+            for fid, found, roll, yaw, bright, contrast, sharp, kps in self.conn.execute(
+                    f"""SELECT face_id, found, roll, yaw, bright, contrast, sharp, kps FROM face_quality
+                        WHERE face_id IN ({",".join("?" * len(chunk))}) AND found IS NOT NULL""", chunk):
+                out[fid] = dict(found=bool(found), roll=roll, yaw=yaw, bright=bright, contrast=contrast, sharp=sharp,
+                                pitch=facequality.pitch(np.frombuffer(kps, dtype=np.float32)) if kps else None)
+        return out
+
     def delete_faces(self, ids: list[int] | None = None) -> list[int]:
         """Delete these faces (None: all face data, scans included); returns the ids deleted."""
         if ids is None:
@@ -964,10 +1002,12 @@ class Store:
             self.conn.execute("DELETE FROM faces")
             self.conn.execute("DELETE FROM face_scans")
             self.conn.execute("DELETE FROM face_rejects")
+            self.conn.execute("DELETE FROM face_quality")
             self.conn.execute("DELETE FROM people")
         else:
             self.conn.executemany("DELETE FROM faces WHERE id = ?", [(i,) for i in ids])
             self.conn.execute("DELETE FROM face_rejects WHERE face_id NOT IN (SELECT id FROM faces)")
+            self.conn.execute("DELETE FROM face_quality WHERE face_id NOT IN (SELECT id FROM faces)")
             self.conn.execute("DELETE FROM face_scans WHERE content_hash NOT IN (SELECT content_hash FROM images "
                               "WHERE content_hash IS NOT NULL)")
         self.commit()
@@ -985,21 +1025,28 @@ class Store:
 
     def face_embeddings(self, ids) -> np.ndarray:
         """Embeddings of these faces, in this order (missing faces left out)."""
-        vecs = [self.conn.execute("SELECT embedding FROM faces WHERE id = ?", (int(i),)).fetchone() for i in ids]
-        vecs = [np.frombuffer(v[0], dtype=np.float32) for v in vecs if v]
+        ids = [int(i) for i in ids]
+        found: dict[int, bytes] = {}
+        for k in range(0, len(ids), 900):
+            chunk = ids[k:k + 900]
+            found.update(self.conn.execute(
+                f"SELECT id, embedding FROM faces WHERE id IN ({','.join('?' * len(chunk))})", chunk))
+        vecs = [np.frombuffer(found[i], dtype=np.float32) for i in ids if i in found]
         return np.stack(vecs) if vecs else np.zeros((0, 512), dtype=np.float32)
 
     def face_px(self, ids) -> dict[int, int]:
         """Face size in pixels, on the photo as read for detection (long side ≤ 1600)."""
         out = {}
-        rows = self.conn.execute(
-            """SELECT f.id, f.w * f.h, i.w, i.h FROM faces f
-               JOIN (SELECT content_hash, max(width) AS w, max(height) AS h FROM images
-                     WHERE content_hash IS NOT NULL GROUP BY content_hash) i ON i.content_hash = f.content_hash""")
-        wanted = {int(i) for i in ids}
-        for fid, area, iw, ih in rows:
-            if fid in wanted and iw and ih:
-                out[fid] = round(float(np.sqrt(area * iw * ih)) * min(1.0, 1600 / max(iw, ih)))
+        ids = [int(i) for i in ids]
+        for k in range(0, len(ids), 900):
+            chunk = ids[k:k + 900]
+            for fid, area, iw, ih in self.conn.execute(
+                    f"""SELECT f.id, f.w * f.h,
+                               (SELECT max(width) FROM images i WHERE i.content_hash = f.content_hash),
+                               (SELECT max(height) FROM images i WHERE i.content_hash = f.content_hash)
+                        FROM faces f WHERE f.id IN ({",".join("?" * len(chunk))})""", chunk):
+                if iw and ih:
+                    out[fid] = round(float(np.sqrt(area * iw * ih)) * min(1.0, 1600 / max(iw, ih)))
         return out
 
     def face_info(self, ids) -> dict[int, dict]:
