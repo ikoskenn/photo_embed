@@ -309,8 +309,19 @@ def _is_v1(conn: sqlite3.Connection) -> bool:
 
 def _connect(db_path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(db_path, timeout=30)
-    conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=30000")
+    # WAL is kept in the file once set. Setting it doesn't wait for a busy database (SQLite answers
+    # "locked" at once): a new index opened by two threads at the same time (the page asking for the
+    # status while the background thread starts) would fail, so it is tried again.
+    for attempt in range(300):
+        try:
+            if conn.execute("PRAGMA journal_mode").fetchone()[0].lower() != "wal":
+                conn.execute("PRAGMA journal_mode=WAL")
+            break
+        except sqlite3.OperationalError as e:
+            if "locked" not in str(e) or attempt == 299:
+                raise
+            time.sleep(0.1)
     return conn
 
 

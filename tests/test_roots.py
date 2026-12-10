@@ -319,3 +319,27 @@ def test_images_revalidate_between_indexes(tmp_path):
     assert again.status_code == 200 and again.content == b"baby photo"
     same = second.get("/thumbs/1", headers={"If-None-Match": again.headers["etag"]})
     assert same.status_code == 304 and same.content == b""
+
+
+def test_new_index_opened_by_many_threads_at_once(tmp_path):
+    """A new index opened at the same moment by several threads (the server's page and its background
+    thread): none fails with "database is locked"."""
+    import threading
+
+    from photo_embed.store import Store
+
+    db, errors, go = tmp_path / "new" / "index.sqlite", [], threading.Barrier(8)
+
+    def open_it():
+        try:
+            go.wait()
+            Store(db).stats()
+        except Exception as e:   # noqa: BLE001
+            errors.append(repr(e))
+
+    threads = [threading.Thread(target=open_it) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
