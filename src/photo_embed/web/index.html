@@ -869,9 +869,13 @@ async function refreshStatus() {
     else if (s.phase === "scanning" || s.phase === "indexing") { cls = "busy"; text += " · checking folders…"; }
     else if (s.phase === "finding faces") { cls = "busy"; text += ` · finding faces (${s.faces.pending} to go)`; }
     else if (s.phase === "rating faces") { cls = "busy"; text += ` · rating faces (${(s.faces.to_rate || 0).toLocaleString()} to go)`; }
+    if (s.update && cls === "ok") text += ` · v${s.update.version} available`;
     $("#statusPill .dot").className = "dot " + cls;
     $("#statusText").textContent = text;
     $("#statusPanel").innerHTML = `
+      ${s.update ? `<div class="warnbox" style="margin:0 0 8px"><b>photo-embed ${esc(s.update.version)} is available</b>
+        (this is ${esc(s.version)}): <a href="${esc(s.update.url)}" target="_blank" rel="noopener noreferrer">what's new</a>.
+        To update, run the install command again.</div>` : ""}
       <div><b>Indexer:</b> ${esc(s.phase)}${s.detail ? " – " + esc(s.detail) : ""}</div>
       <div class="sub">Model ${esc(s.model)}${s.device ? ` on ${s.device === "cuda" ? "the NVIDIA GPU"
         : s.device === "mps" ? "the Apple GPU" : "the CPU"}` : ""} · last scan ${esc(fmtTime(s.last_scan_at))}</div>
@@ -898,7 +902,10 @@ async function refreshStatus() {
         Find faces in photos</label>${s.faces?.installed ? "" : ` <span class="k">(not installed: <code>${esc(s.faces?.install || "uv sync --extra faces")}</code>)</span>`}</div>
         <div class="sub"><label title="Optimist sails show the country code mirrored through the sail; OCR often reads both as one word (MITFIN). With this on, FIN also matches those.">
         <input type="checkbox" id="sailCodes" ${s.settings?.sail_codes ? "checked" : ""}>
-        Sailing photos: read country codes seen through the sail (FIN ~ MITFIN)</label></div>` : ""}
+        Sailing photos: read country codes seen through the sail (FIN ~ MITFIN)</label></div>
+        <div class="sub"><label title="Asks GitHub (github.com) about once a day for the latest release of photo-embed. Nothing about your photos or library is sent.">
+        <input type="checkbox" id="updateCheck" ${s.settings?.update_check ? "checked" : ""}>
+        Tell me when a new version is out (asks GitHub once a day)</label></div>` : ""}
       ${s.with_gps ? `<div class="sub" style="margin-top:6px">Place names: <a href="https://www.geonames.org" target="_blank" rel="noopener noreferrer">GeoNames</a> (CC BY 4.0), looked up on this computer.</div>` : ""}
       ${s.failed.length ? `<div class="path" style="margin-top:6px">${s.failed.map(f => esc(`${f.root}/${f.path}: ${f.error}`)).join("<br>")}</div>` : ""}
       <div class="row"><button id="rescan">Rescan now</button>
@@ -908,6 +915,13 @@ async function refreshStatus() {
     $("#rescan").onclick = async () => { await api("/api/rescan", { method: "POST" }); refreshStatus(); };
     if ($("#retryFailed")) $("#retryFailed").onclick = async () => {
       try { await api("/api/retry", { method: "POST" }); } catch (e) { alert(e.message); }
+      refreshStatus();
+    };
+    if ($("#updateCheck")) $("#updateCheck").onchange = async e => {
+      try {
+        await api("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" },
+                                     body: JSON.stringify({ update_check: e.target.checked }) });
+      } catch (err) { alert(err.message); }
       refreshStatus();
     };
     if ($("#sailCodes")) $("#sailCodes").onchange = async e => {

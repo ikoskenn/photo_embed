@@ -349,6 +349,12 @@ search> ocr: /nas/shared/photo/some/IMG_1234.jpg
 - **Scores** are raw cosine similarities. For text queries they're low
   (~0.05–0.15) and not comparable across queries, so results are ranked, not
   thresholded.
+- **New versions**: about once a day the server asks GitHub for the latest
+  release of photo-embed. This is a plain request for public information; nothing
+  about your photos or library is sent. When a newer version is out, the status
+  pill says so, and the status panel links to what's new. To update, run the
+  install command again. To turn the check off, use the checkbox in the status
+  panel or `photo-embed settings update-check off`.
 - **Speed**: most pages answer in tenths of a second. Some results are
   cached and worked out again after changes: probable matches (~0.4 s on
   ~40k faces) and events. After you name faces they are recomputed in the

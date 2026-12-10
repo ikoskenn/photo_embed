@@ -29,6 +29,7 @@ from pydantic import BaseModel
 from . import images, themes, timing
 from .geo import PLACE_VERSION
 from .store import PURGE_DAYS, Store
+from .updates import Checker
 from . import version as _version
 
 VERSION = _version()   # read once: an update replaces the files under a running server
@@ -89,6 +90,7 @@ class FacesIn(BaseModel):
 
 class SettingsIn(BaseModel):
     sail_codes: bool | None = None
+    update_check: bool | None = None
 
 
 class LabelFacesIn(BaseModel):
@@ -160,6 +162,7 @@ def create_app(cfg: ServerConfig) -> FastAPI:
     wake = threading.Event()
     stop = threading.Event()
     local = threading.local()
+    updates = Checker(VERSION)
 
     def store() -> Store:
         s = getattr(local, "store", None)
@@ -516,7 +519,8 @@ def create_app(cfg: ServerConfig) -> FastAPI:
                         files=r.last_scan_files, last_scan_at=r.last_scan_at) for r in s.roots()],
             root_events=state.root_events,
             faces=faces_status(s),
-            settings=dict(sail_codes=s.sail_codes_enabled()),
+            settings=dict(sail_codes=s.sail_codes_enabled(), update_check=s.update_check_enabled()),
+            update=updates.status(s.update_check_enabled()),
             can_manage=is_local(request),
         )
 
@@ -893,7 +897,9 @@ def create_app(cfg: ServerConfig) -> FastAPI:
         s = store()
         if body.sail_codes is not None:
             s.set_sail_codes(body.sail_codes)
-        return dict(sail_codes=s.sail_codes_enabled())
+        if body.update_check is not None:
+            s.set_update_check(body.update_check)
+        return dict(sail_codes=s.sail_codes_enabled(), update_check=s.update_check_enabled())
 
     @app.post("/api/rescan")
     def rescan():

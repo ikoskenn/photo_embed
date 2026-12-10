@@ -235,8 +235,12 @@ def test_settings(client_factory):
     H = {"X-Photo-Embed": "1"}
     assert local.get("/api/status").json()["settings"]["sail_codes"] is False
     assert remote.post("/api/settings", json={"sail_codes": True}, headers=H).status_code == 403
-    assert local.post("/api/settings", json={"sail_codes": True}, headers=H).json() == {"sail_codes": True}
+    assert local.post("/api/settings", json={"sail_codes": True}, headers=H).json() == {"sail_codes": True,
+                                                                                         "update_check": True}
     assert local.get("/api/status").json()["settings"]["sail_codes"] is True
+    assert local.post("/api/settings", json={"update_check": False}, headers=H).json()["update_check"] is False
+    st = local.get("/api/status").json()
+    assert st["settings"]["update_check"] is False and st["update"] is None
 
 
 def test_offline_check_is_retried(tmp_path, monkeypatch):

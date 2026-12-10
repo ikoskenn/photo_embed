@@ -862,6 +862,15 @@ class Store:
         self.conn.execute("INSERT OR REPLACE INTO meta VALUES ('sail_codes', ?)", ("on" if on else "off",))
         self.commit()
 
+    def update_check_enabled(self) -> bool:
+        """Setting: ask GitHub about once a day whether a newer release is out (on unless turned off)."""
+        row = self.conn.execute("SELECT value FROM meta WHERE key = 'update_check'").fetchone()
+        return not (row and row[0] == "off")
+
+    def set_update_check(self, on: bool) -> None:
+        self.conn.execute("INSERT OR REPLACE INTO meta VALUES ('update_check', ?)", ("on" if on else "off",))
+        self.commit()
+
     def _terms(self) -> tuple[list[str], list[str]]:
         """(every number, every 6-letter word) in the searchable text, cached until the text changes."""
         key = (str(self.db_path), self.text_version())

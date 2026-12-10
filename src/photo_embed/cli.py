@@ -548,12 +548,16 @@ def cmd_faces(args) -> None:
 
 def cmd_settings(args) -> None:
     store = open_store(args)
-    if args.name == "sail-codes" and args.value:
-        store.set_sail_codes(args.value == "on")
-    elif args.name and not args.value:
+    if args.name and not args.value:
         raise SystemExit("give on or off")
+    if args.name == "sail-codes":
+        store.set_sail_codes(args.value == "on")
+    elif args.name == "update-check":
+        store.set_update_check(args.value == "on")
     print(f"sail-codes: {'on' if store.sail_codes_enabled() else 'off'}   "
           "(sailing photos: country codes seen through the sail, FIN ~ MITFIN)")
+    print(f"update-check: {'on' if store.update_check_enabled() else 'off'}   "
+          "(ask GitHub about once a day whether a newer release is out; the server shows it)")
 
 
 def cmd_stats(args) -> None:
@@ -774,8 +778,8 @@ def main(argv: list[str] | None = None) -> None:
     pfc.add_argument("--dry-run", action="store_true", help="import: only tell what would change")
     pfc.set_defaults(func=cmd_faces)
 
-    pst = sub.add_parser("settings", parents=[common], help="library settings: show, or `sail-codes on|off`")
-    pst.add_argument("name", nargs="?", choices=["sail-codes"])
+    pst = sub.add_parser("settings", parents=[common], help="library settings: show, or `sail-codes on|off`, `update-check on|off`")
+    pst.add_argument("name", nargs="?", choices=["sail-codes", "update-check"])
     pst.add_argument("value", nargs="?", choices=["on", "off"])
     pst.set_defaults(func=cmd_settings)
 
