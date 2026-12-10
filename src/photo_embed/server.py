@@ -264,6 +264,7 @@ def create_app(cfg: ServerConfig) -> FastAPI:
             state.device_note = getattr(holder["embedder"], "device_note", None)
             state.model_ready = True
             state.phase, state.detail = "idle", ""
+            threading.Thread(target=warm_up, name="warm-up", daemon=True).start()
         except Exception as e:  # pragma: no cover - surfaced in the UI
             traceback.print_exc()   # into the log, for the details
             msg = str(e).strip()
@@ -502,7 +503,7 @@ def create_app(cfg: ServerConfig) -> FastAPI:
     @app.get("/api/status")
     def status(request: Request):
         s = store()
-        st = s.stats()
+        st, _ = cached_stats(s)
         return dict(
             version=VERSION,
             model=f"{cfg.model}/{cfg.pretrained}", model_ready=state.model_ready, model_error=state.model_error,
@@ -524,15 +525,57 @@ def create_app(cfg: ServerConfig) -> FastAPI:
             can_manage=is_local(request),
         )
 
+    def warm_up() -> None:
+        """Do now what the first search, profile and People page would otherwise wait for: the first text
+        query on the model, the translation models, the photo list, themes, events, probable matches."""
+        t = time.perf_counter()
+        try:
+            from . import events, translate
+            from .people import probable
+            from .search import run_search
+
+            s, emb = Store(db_path), holder["embedder"]
+            try:
+                emb.embed_texts(["a photo"])
+                langs = translate.warm()
+                run_search(s, emb, "a photo", 1, lang="en")
+                photo_themes(s)
+                events.compute(s)
+                if s.faces_enabled():
+                    probable(s)
+            finally:
+                s.close()
+            print(f"warmed up in {time.perf_counter() - t:.1f}s"
+                  + (f" (translation: {', '.join(langs)})" if langs else ""), flush=True)
+        except Exception as e:   # only slower first requests; they do it themselves
+            print(f"warm-up stopped: {type(e).__name__}: {e}", flush=True)
+
+    _stats: dict = {}
+
+    def cached_stats(s) -> tuple[dict, dict | None]:
+        """(stats, face stats), counted again at most every 5 s, or every 60 s while idle and nothing
+        changed: every open page asks every few seconds, and counting takes 0.1–1 s."""
+        key = (s.generation(), s.faces_version(), s.faces_enabled())
+        age = time.time() - _stats.get("at", 0)
+        old = _stats.get("key")
+        if (old is None or old[2] != key[2]                       # first time; face finding turned on/off
+                or (age >= 5 and (age >= 60 or old != key or state.phase != "idle"))):
+            from .faces import MODEL
+
+            _stats.update(key=key, at=time.time(), stats=s.stats(),
+                          faces=s.face_stats(MODEL) if key[2] else None)
+        return _stats["stats"], _stats["faces"]
+
     def faces_status(s) -> dict:
-        from .faces import MODEL, available, install_command
+        from .faces import available, install_command
 
         if not s.faces_enabled():
             return dict(enabled=False, installed=available(), install=install_command())
         to_rate = (s.conn.execute("""SELECT count(*) FROM faces f LEFT JOIN face_quality q ON q.face_id = f.id
                                        WHERE q.face_id IS NULL AND coalesce(f.status, '') != 'notface'""").fetchone()[0]
                    if state.phase == "rating faces" else 0)
-        return dict(enabled=True, installed=available(), error=state.faces_error, to_rate=to_rate, **s.face_stats(MODEL))
+        return dict(enabled=True, installed=available(), error=state.faces_error, to_rate=to_rate,
+                    **cached_stats(s)[1])
 
     # ---- library folders (only from this computer) ---------------------------------
 

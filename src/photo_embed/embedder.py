@@ -12,6 +12,7 @@ import open_clip  # noqa: E402
 import torch  # noqa: E402
 import torch.nn.functional as F  # noqa: E402
 
+from . import timing  # noqa: E402
 from .config import DEFAULT_MODEL, DEFAULT_PRETRAINED  # noqa: E402
 
 
@@ -102,7 +103,8 @@ class Embedder:
 
     @torch.inference_mode()
     def embed_texts(self, texts: list[str]) -> np.ndarray:
-        tokens = self.tokenizer(texts).to(self.device)
-        with self._lock:
-            feats = self.model.encode_text(tokens)
-        return F.normalize(feats.float(), dim=-1).cpu().numpy()
+        with timing.span("text model"):
+            tokens = self.tokenizer(texts).to(self.device)
+            with self._lock:   # also waits while the indexer is using the model
+                feats = self.model.encode_text(tokens)
+            return F.normalize(feats.float(), dim=-1).cpu().numpy()

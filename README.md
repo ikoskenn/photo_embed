@@ -358,10 +358,14 @@ search> ocr: /nas/shared/photo/some/IMG_1234.jpg
 - **Speed**: most pages answer in tenths of a second. Some results are
   cached and worked out again after changes: probable matches (~0.4 s on
   ~40k faces) and events. After you name faces they are recomputed in the
-  background right away. Every response has a `Server-Timing` header (browser
+  background right away. When the server starts, once the model has loaded,
+  it gets the first search ready in the background (a few seconds): the
+  model's first text query, the translation models already downloaded, the
+  photo list, themes, events and probable matches. The status counts are
+  cached for a few seconds. Every response has a `Server-Timing` header (browser
   developer tools → Network → Timing) saying what took the time, and API
   requests taking 0.5 s or more are written to the log
-  (`slow: GET /api/people/3/profile 1.01s (events 0.19s, probable 0.45s)`).
+  (`slow: GET /api/search 1.20s (translate 0.17s, text model 0.27s, photos 0.70s)`).
 - **Formats**: JPEG, PNG, HEIC/HEIF, WebP, TIFF, BMP, GIF. EXIF orientation is
   applied. The capture date comes from EXIF, or else from a date in the file or
   folder name (`IMG_20250602_…`, `2025-06-02 Hanko/`).
@@ -550,6 +554,12 @@ search> ocr: /nas/shared/photo/some/IMG_1234.jpg
    synced by the home server (home-initiated only)
 7. Extras: near-duplicate detection, video keyframes, fuzzy OCR
    matching, Linux OCR backend (RapidOCR)
+   Updating from the app: an "Update now" button next to the new-version notice.
+   It would run the installer as a separate one-off job (a LaunchAgent, or a
+   scheduled task on Windows), because the installer stops the server first. It
+   would keep the port, face finding and the PyTorch build, and work only from
+   this computer, after a confirmation. The page would wait for the new version
+   and point to a log if the update fails. No administrator rights are needed.
    Non-Mac installs: a Docker image (Dockerfile + compose, photos mounted `:ro`,
    CUDA or CPU). Not for the Mac itself: Docker there can't use the GPU (MPS).
 8. Later / optional: export hand-made captions, keywords and person regions to

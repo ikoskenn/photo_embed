@@ -351,3 +351,17 @@ def test_new_index_opened_by_many_threads_at_once(tmp_path):
     for t in threads:
         t.join()
     assert errors == []
+
+
+def test_status_counts_follow_face_setting(client_factory, env):
+    """Status counts are cached, but turning face finding on shows its counts at once."""
+    make, _ = client_factory
+    c, H = make(), {"X-Photo-Embed": "1"}
+    assert c.get("/api/status").json()["faces"]["enabled"] is False
+    from photo_embed import faces as faces_mod
+
+    if not faces_mod.available():
+        return
+    assert c.post("/api/faces", json={"enabled": True}, headers=H).status_code == 200
+    f = c.get("/api/status").json()["faces"]
+    assert f["enabled"] is True and "scanned" in f
