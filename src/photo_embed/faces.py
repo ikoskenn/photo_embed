@@ -141,13 +141,14 @@ def scan_faces(store, data_dir: Path, model: FaceModel, should_stop: Callable[[]
             for (content_hash, _), rgb in zip(todo, pool.map(_read, [p for _, p in todo])):
                 found = model.find(rgb) if rgb is not None else []
                 ids = store.put_faces(content_hash, MODEL, found)
+                store.commit()   # at once: the next detection can take seconds (a processor), and
+                #                  naming faces meanwhile has to be able to write
                 for face_id, (box, _, _) in zip(ids, found):
                     save_crop(rgb, box, crop_path(data_dir, face_id))
                 n_faces += len(found)
                 done += 1
                 if should_stop():
                     break
-            store.commit()
             if on_progress:
                 on_progress(done, n_faces)
     return done
@@ -173,6 +174,7 @@ class FacePass:
         orphans = store.orphan_face_ids()
         if orphans:
             delete_crops(self.data_dir, store.delete_faces(orphans))
+            store.commit()
         if not available():
             self.error = install_hint()
             return 0

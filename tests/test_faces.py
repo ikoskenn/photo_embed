@@ -194,3 +194,24 @@ def test_providers():
     assert faces.providers("win32", [coreml, cpu]) == [cpu]
     assert faces.providers("win32", [cuda, cpu]) == [cuda, cpu]
     assert faces.providers("linux", [cpu]) == [cpu]
+
+
+def test_scan_leaves_the_database_writable_while_detecting(tmp_path):
+    """Detection takes seconds on a processor: meanwhile naming faces (another connection) must be
+    able to write at once, so nothing found earlier is left uncommitted."""
+    import sqlite3
+
+    store = library(tmp_path, n=3)
+    db = tmp_path / "data" / "index.sqlite"
+    writes = []
+
+    class Probe(FakeModel):
+        def find(self, rgb):
+            other = sqlite3.connect(db, timeout=0)   # no waiting: fails if the scan holds the lock
+            other.execute("INSERT INTO meta VALUES ('probe', '1') ON CONFLICT(key) DO UPDATE SET value = value + 1")
+            other.commit()
+            other.close()
+            writes.append(1)
+            return super().find(rgb)
+
+    assert faces.scan_faces(store, tmp_path / "data", Probe()) == 3 and len(writes) == 3

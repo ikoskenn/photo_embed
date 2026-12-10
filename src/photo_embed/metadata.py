@@ -27,7 +27,10 @@ def backfill_meta(store: Store, should_stop: Callable[[], bool] = lambda: False,
             todo = store.images_needing_meta(batch, images.META_VERSION)
             if not todo:
                 break
-            for (image_id, _), meta in zip(todo, pool.map(read, [p for _, p in todo])):
+            # read all first (over a network share that takes a while), then write at once: the
+            # database stays free for others (naming faces) meanwhile
+            metas = list(pool.map(read, [p for _, p in todo]))
+            for (image_id, _), meta in zip(todo, metas):
                 store.put_meta(image_id, meta, images.META_VERSION)
             store.commit()
             done += len(todo)
@@ -42,8 +45,8 @@ def assign_places(store: Store, data_dir, should_stop: Callable[[], bool] = lamb
     from .geo import PLACE_VERSION, geocoder
 
     store.clear_places()
+    store.commit()   # before a possible download of the place data
     if not store.images_needing_place(1, PLACE_VERSION):
-        store.commit()
         return 0
     geo = geocoder(data_dir)
     if not geo.available():

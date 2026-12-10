@@ -164,6 +164,7 @@ class Indexer:
                 store.finish_job(item.job.id)  # gone since the scan; the next scan marks it missing
             except Exception as e:
                 self._fail(store, item, e, stats)
+        store.commit()   # those marks now: decoding, reading text and embedding below take a while
 
         # B. decide what is needed, reuse existing work for identical content
         for item in ready:
@@ -228,6 +229,7 @@ class Indexer:
             except Exception:
                 item.meta = None
             item.data = None
+        store.commit()   # failures marked above: not held open while embedding
 
         # D. embed in one batch, then write
         to_embed = [it for it in decoded if it.need_embed]
