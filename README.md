@@ -554,8 +554,32 @@ search> ocr: /nas/shared/photo/some/IMG_1234.jpg
    small details ("we travelled"), so the descriptions stay templates. The context
    builder is kept in `src/photo_embed/captions.py` (needs the `captions` extra, mlx-vlm).
    Next: people often photographed together, places visited often.
-6. Online publishing: shared galleries with comments and tags from others,
-   synced by the home server (home-initiated only)
+6. Sharing with friends. Options, from simplest to most capable:
+   - Albums first, needed by every option: pick photos from a search, event or
+     trip into a named album. What leaves the computer is resized copies
+     (for example 2048 px), without GPS, face names, captions or tags unless
+     chosen.
+   - Export: an album becomes a folder or zip to share by any means (cloud
+     drive, messaging). Nothing new running anywhere; nothing comes back.
+   - Static gallery at a secret link: "Publish" builds a small gallery site and
+     uploads it to object storage with web serving (for example Cloudflare R2,
+     an EU region). Costs cents a month, nothing can reach the home computer,
+     and it needn't be on for friends to look. Anyone with the link can see it
+     and pass it on; no comments. Unpublishing deletes it.
+   - Friends reach the home computer through a tunnel (Cloudflare Tunnel,
+     Tailscale Funnel): always up to date, but it exposes the computer that
+     holds all the photos and face data. Avoid; a private Tailscale network
+     only for close family is the milder version.
+   - A sharing hub: a small service of one's own (for example a VPS in Helsinki,
+     written in Python like this app) receives albums. Friends can comment and
+     maybe name people or add photos, and the home server fetches those back
+     on its own schedule (home-initiated only). The only option with
+     contributions back, but it means running an internet service: updates,
+     backups, abuse protection, maybe logins, other people's data.
+   Plan: albums and export first, then the static gallery if links are wanted;
+   its albums carry over to the hub if comments turn out to matter. To decide:
+   whether other people's children appear in shared photos, link removal and
+   expiry (downloaded copies can't be called back), and who owns the account.
 7. Extras: near-duplicate detection, video keyframes, fuzzy OCR
    matching, Linux OCR backend (RapidOCR)
    Updating from the app: an "Update now" button next to the new-version notice.
