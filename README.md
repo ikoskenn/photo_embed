@@ -270,8 +270,17 @@ since group labels are often ordinary words.
 
 **Suggestions** (a tab on the People page): unnamed faces that look like
 someone you named (similarity ≥ 0.45), per person, newest photos first, so new
-photos show up there as their faces are found. Deselect the wrong ones and
-confirm: the deselected ones are remembered as "not them".
+photos show up there as their faces are found. Deselect the wrong ones (and
+the ones you aren't sure of) and confirm: the deselected ones stay unnamed and
+may be suggested again later. "…and the rest are not them" also remembers the
+deselected ones as "not them": they aren't suggested as that person again.
+
+**A person's profile** (click someone in People): about 10 faces spread over
+the years they appear in (▶ Play shows them one after another), the people most
+often in the same photos, their most frequent activities (marked "more than
+others" when clearly more common than for people in general), places, events
+and trips, and photos per year; each opens a search. Editing the name, note and
+groups, and fixing their faces, are behind Edit and Faces.
 
 **In the photo view**, "People in this photo" lists every face (hover one to
 see it marked on the photo): a named face can be corrected, a suggested one

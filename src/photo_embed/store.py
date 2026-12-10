@@ -129,6 +129,7 @@ CREATE TABLE IF NOT EXISTS faces (
     named_at     REAL
 );
 CREATE INDEX IF NOT EXISTS faces_hash ON faces(content_hash);
+CREATE INDEX IF NOT EXISTS faces_person ON faces(person_id);
 CREATE TABLE IF NOT EXISTS people (
     id         INTEGER PRIMARY KEY,
     name       TEXT NOT NULL UNIQUE COLLATE NOCASE,

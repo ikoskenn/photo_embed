@@ -756,7 +756,7 @@ def create_app(cfg: ServerConfig) -> FastAPI:
             f["sim"] = sims[f["id"]]
         faces.sort(key=lambda f: (f["taken"] or "", f["id"]), reverse=True)
         return dict(person=person, total=len(faces),
-                    faces=faces[max(0, offset): max(0, offset) + max(1, min(limit, 200))])
+                    faces=faces[max(0, offset): max(0, offset) + max(1, min(limit, 1000))])
 
     @app.post("/api/people/reject")
     def reject_faces(body: RejectIn):
@@ -766,6 +766,19 @@ def create_app(cfg: ServerConfig) -> FastAPI:
         s.reject_faces(body.face_ids, body.person_id)
         s.commit()
         return {"ok": True}
+
+    @app.get("/api/people/{person_id}/profile")
+    def person_profile(person_id: int):
+        """Timeline, people often with, activities, places, events and photos per year."""
+        from . import events, profile
+
+        s = store()
+        out = profile.profile(s, person_id, pt=photo_themes(s), ev=events.compute(s))
+        if out is None:
+            raise HTTPException(404, "no such person")
+        info = {f["id"]: f for f in faces_json(s, [t["face_id"] for t in out["timeline"]])}
+        out["timeline"] = [dict(info.get(t["face_id"], {}), **t) for t in out["timeline"]]   # + box, for showing
+        return out
 
     @app.get("/api/people/{person_id}/faces")
     def person_faces(person_id: int, offset: int = 0, limit: int = 200):

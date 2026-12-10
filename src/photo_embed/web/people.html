@@ -70,6 +70,33 @@
   #photo img { max-width: 94vw; max-height: 92vh; display: block; }
   #photo .box { position: absolute; border: 3px solid #ffd54f; border-radius: 4px; box-shadow: 0 0 0 2000px rgba(0,0,0,.25); }
   #photo .cap { position: absolute; left: 0; right: 0; bottom: -28px; color: #ddd; text-align: center; font-size: 13px; }
+  /* a person's profile */
+  .ptop { display: flex; gap: 14px; align-items: center; margin: 4px 0 14px; flex-wrap: wrap; }
+  .ptop img { width: 72px; height: 72px; border-radius: 50%; object-fit: cover; background: var(--line); }
+  .ptop h2 { margin: 0; font-size: 22px; }
+  .ptop .acts { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .ptop a, .card a { color: var(--accent); text-decoration: none; }
+  .tl { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; margin: 6px 0 4px; }
+  .tl figure { margin: 0; cursor: pointer; }
+  .tl img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; display: block; background: var(--line); }
+  .tl figcaption { font-size: 12px; color: var(--muted); text-align: center; margin-top: 3px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin: 14px 0; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  .card h3 { margin: 0 0 8px; font-size: 13px; font-weight: 650; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+  .card .row { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+  .card .row .n { margin-left: auto; color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .card .row img { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; background: var(--line); }
+  .card .none { color: var(--muted); font-size: 13px; }
+  .years { display: flex; align-items: flex-end; gap: 3px; height: 90px; }
+  .years a { flex: 1; min-width: 4px; display: flex; flex-direction: column; justify-content: flex-end; height: 100%; }
+  .years a span { background: var(--accent); border-radius: 3px 3px 0 0; min-height: 1px; }
+  .years a:hover span { opacity: .75; }
+  .yaxis { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-top: 3px; }
+  #flip { position: fixed; inset: 0; z-index: 25; background: rgba(0,0,0,.9); display: none; flex-direction: column;
+          align-items: center; justify-content: center; gap: 12px; color: #ddd; }
+  #flip.open { display: flex; }
+  #flip img { width: min(60vh, 80vw); height: min(60vh, 80vw); object-fit: cover; border-radius: 14px; }
+  #flip .date { font-size: 20px; }
   kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
 </style>
 </head>
@@ -82,6 +109,8 @@
   <span class="counts" id="counts"></span>
 </header>
 <main id="main"></main>
+<div id="flip" role="dialog" aria-modal="true" title="Click to stop"><img id="flipImg" alt=""><div class="date" id="flipDate"></div>
+  <div class="sub">Click to stop</div></div>
 <div id="photo" role="dialog" aria-modal="true"><div class="wrap"><img id="photoImg" alt=""><div class="box" id="photoBox"></div>
   <div class="cap" id="photoCap"></div></div></div>
 <datalist id="names"></datalist>
@@ -350,13 +379,69 @@ async function showSplits() {
   };
 }
 
+// ---- a person's profile: timeline, people often with, activities, places, events, years ------
+
+const searchLink = refine => "/#r=" + encodeURIComponent(JSON.stringify(refine));
+const yearSpan = (a, b) => !a ? "" : a.slice(0, 4) === b.slice(0, 4) ? a.slice(0, 4) : `${a.slice(0, 4)}–${b.slice(0, 4)}`;
+
+function profileHtml(p, id) {
+  const me = { people: [id] };
+  const card = (title, rows, none) => `<div class="card"><h3>${title}</h3>${rows.length ? rows.join("") : `<div class="none">${none}</div>`}</div>`;
+  const years = p.years.length ? `<div class="years">${p.years.map(y => {
+      const max = Math.max(...p.years.map(v => v.photos)) || 1;
+      return `<a href="${searchLink({ ...me, period: String(y.year) })}" title="${y.year}: ${y.photos} photos">
+        <span style="height:${Math.round(100 * y.photos / max)}%"></span></a>`; }).join("")}</div>
+      <div class="yaxis"><span>${p.years[0].year}</span><span>${p.years[p.years.length - 1].year}</span></div>` : "";
+  return `
+    ${p.timeline.length ? `<div class="bar" style="margin-bottom:4px"><b>Over the years</b>
+      ${p.timeline.length > 1 ? '<button id="play" title="The faces one after another">▶ Play</button>' : ""}</div>
+      <div class="tl">${p.timeline.map((t, i) => `<figure data-i="${i}" title="Show the photo">
+        <img src="/faces/crop/${t.face_id}" alt=""><figcaption>${esc(month(t.taken))}${t.date_source === "filename" ? "?" : ""}</figcaption></figure>`).join("")}</div>`
+      : `<div class="sub">No dated photos yet.</div>`}
+    <div class="cards">
+      ${card("Often with", p.together.map(o => `<div class="row">
+          ${o.cover ? `<img src="/faces/crop/${o.cover}" alt="">` : ""}<a href="#person=${o.id}" data-person="${o.id}">${esc(o.name)}</a>
+          <a class="n" href="${searchLink({ people: [id, o.id] })}" title="Photos of both">${o.photos} photos together</a></div>`),
+        "Nobody else named in the same photos yet.")}
+      ${card("Activities", p.activities.map(a => `<div class="row"><a href="${searchLink({ ...me, themes: [a.key] })}">${esc(a.label)}</a>
+          ${a.more ? `<span class="gchip" title="${a.lift}× as common as in photos of people in general">more than others</span>` : ""}
+          <span class="n">${a.photos} photos</span></div>`),
+        "None found yet (or the model is still loading).")}
+      ${card("Places", p.places.map(pl => `<div class="row"><a href="${searchLink({ ...me, places: [pl.name] })}">${esc(pl.name)}</a>
+          <span class="n">${pl.photos} photos</span></div>`), "No photos with a location.")}
+      ${card("Events and trips", p.events.map(e => `<div class="row"><a href="${searchLink({ ...me, events: [e.id] })}">${
+          esc(e.title || (e.trip ? "Untitled trip" : "Untitled event"))}</a><span class="n">${esc(month(e.start))} · ${e.photos} photos</span></div>`),
+        "Not in any event yet.")}
+      ${years ? card("Photos per year", [years], "") : ""}
+    </div>`;
+}
+
+function playFaces(timeline) {
+  let i = 0;
+  const show = () => { $("#flipImg").src = `/faces/crop/${timeline[i].face_id}`; $("#flipDate").textContent = month(timeline[i].taken); };
+  show(); $("#flip").classList.add("open");
+  const timer = setInterval(() => { i = (i + 1) % timeline.length; show(); }, 900);
+  $("#flip").onclick = () => { clearInterval(timer); $("#flip").classList.remove("open"); };
+}
+
 async function showPerson(id) {
-  const d = await api(`/api/people/${id}/faces?limit=1000`);
+  const [d, p] = await Promise.all([api(`/api/people/${id}/faces?limit=1000`),
+                                    api(`/api/people/${id}/profile`).catch(() => null)]);
   st.tab = "people"; st.person = d.person; st.faces = d.faces; tabs();
+  const pp = p ? p.person : {};
   $("#main").innerHTML = `
-    <div class="bar"><a href="#" id="back">← People</a> <h2 style="margin:0 8px">${esc(d.person.name)}</h2>
-      <span class="sub">${d.total} photos${d.total > d.faces.length ? ` (showing ${d.faces.length})` : ""}</span>
-      <a href="#suggest=${id}" id="suggLink" style="display:none"></a></div>
+    <div class="bar"><a href="#" id="back">← People</a></div>
+    <div class="ptop">
+      ${pp.cover ? `<img src="/faces/crop/${pp.cover}" alt="">` : ""}
+      <div><h2>${esc(d.person.name)}</h2>
+        <div class="sub">${p ? `${pp.photos} photos${pp.first ? " · " + yearSpan(pp.first, pp.last) : ""}` : `${d.total} faces`}
+          ${d.person.note ? ` · <i>${esc(d.person.note)}</i>` : ""}</div>
+        ${(d.person.groups || []).length ? `<div class="gchips" style="padding:4px 0 0">${d.person.groups.map(g => `<span class="gchip">${esc(g)}</span>`).join("")}</div>` : ""}</div>
+      <div class="acts"><a href="${searchLink({ people: [id] })}">All photos →</a>
+        <button id="editToggle">Edit</button> <button id="facesToggle">Faces (${d.total})</button></div>
+    </div>
+    <a href="#suggest=${id}" id="suggLink" style="display:none"></a>
+    <div id="editBox" hidden>
     <div class="bar">
       <input type="text" id="rename" list="names" value="${esc(d.person.name)}">
       <button id="doRename" title="Renaming to the name of another person merges the two">Rename / merge</button>
@@ -370,6 +455,10 @@ async function showPerson(id) {
              placeholder="e.g. purjehdus, family (comma between groups)">
       <span></span><span><button id="saveAbout">Save</button> <span class="sub" id="aboutMsg"></span></span>
     </div>
+    </div>
+    ${p ? profileHtml(p, id) : `<div class="warnbox">The profile could not be loaded.</div>`}
+    <div id="facesBox" hidden>
+    <h3 style="margin:16px 0 6px">All faces of ${esc(d.person.name)}</h3>
     <div class="sub" style="margin-bottom:8px">Select faces that aren't ${esc(d.person.name)}:</div>
     <div class="bar">
       <button id="notThem">Not ${esc(d.person.name)}</button>
@@ -378,10 +467,20 @@ async function showPerson(id) {
       <button id="doStranger">Stranger</button>
       <span class="sub" id="selCount"></span>
     </div>
-    <div class="faces" id="faces">${d.faces.map(f => faceHtml(f, false)).join("")}</div>`;
+    <div class="faces" id="faces">${d.faces.map(f => faceHtml(f, false)).join("")}</div>
+    </div>`;
   wireFaces($("#faces"), d.faces);
   updateSelCount();
   $("#back").onclick = e => { e.preventDefault(); showPeople(); };
+  const toggle = (btn, box) => $(btn).onclick = () => { $(box).hidden = !$(box).hidden; $(btn).classList.toggle("on", !$(box).hidden);
+                                                      if (!$(box).hidden) $(box).scrollIntoView({ behavior: "smooth", block: "nearest" }); };
+  toggle("#editToggle", "#editBox"); toggle("#facesToggle", "#facesBox");
+  if (st.showFaces) { $("#facesBox").hidden = false; $("#facesToggle").classList.add("on"); st.showFaces = false; }
+  if (p) {
+    document.querySelectorAll(".tl figure").forEach(el => el.onclick = () => showPhoto(p.timeline[+el.dataset.i]));
+    if ($("#play")) $("#play").onclick = () => playFaces(p.timeline);
+    document.querySelectorAll("[data-person]").forEach(a => a.onclick = e => { e.preventDefault(); showPerson(+a.dataset.person); });
+  }
   api(`/api/people/${id}/suggestions?limit=1`).then(sg => {
     if (!sg.total || !$("#suggLink")) return;
     Object.assign($("#suggLink"), { textContent: `${sg.total} more look like ${d.person.name}: check them →` });
@@ -410,7 +509,7 @@ async function showPerson(id) {
     if (!confirm(`Forget ${d.person.name}? Their ${d.total} faces become unnamed again.`)) return;
     if (await act(() => api(`/api/people/${id}`, { method: "DELETE" }))) showPeople();
   };
-  const redo = async ok => { if (ok) { await loadPeople(); showPerson(id); } };
+  const redo = async ok => { if (ok) { await loadPeople(); st.showFaces = true; showPerson(id); } };
   $("#notThem").onclick = async () => {
     const ids = selected(); if (!ids.length) return alert("Select faces first.");
     redo(await act(() => post("/api/people/label", { face_ids: ids, status: "clear" })));
@@ -443,18 +542,27 @@ async function showSuggestions() {
   document.querySelectorAll(".person").forEach(el => el.onclick = () => showPersonSuggestions(+el.dataset.id));
 }
 
+// faces left unconfirmed (deselected, nothing said about them): not shown again this session
+const skipped = {};
+
 async function showPersonSuggestions(id) {
-  const d = await api(`/api/people/${id}/suggestions?limit=60`);
+  const skip = skipped[id] || (skipped[id] = new Set());
+  const d = await api(`/api/people/${id}/suggestions?limit=${Math.min(1000, 60 + skip.size)}`);
+  const shownLater = d.faces.filter(f => skip.has(f.id)).length;
+  d.faces = d.faces.filter(f => !skip.has(f.id)).slice(0, 60);
   st.tab = "sugg"; st.person = d.person; st.faces = d.faces; tabs();
   const name = esc(d.person.name);
   if (!d.faces.length) { showSuggestions(); return; }
   $("#main").innerHTML = `
     <div class="bar"><a href="#" id="back">← Suggestions</a> <h2 style="margin:0 8px">${name}?</h2>
-      <span class="sub">${d.total} faces look like ${name}${d.total > d.faces.length ? `; the newest ${d.faces.length} here` : ""}</span></div>
-    <div class="sub" style="margin-bottom:8px">All selected: click the faces that are <b>not</b> ${name}, then confirm.
-      The ones you deselect won't be suggested as ${name} again. 🔍 shows the photo.</div>
+      <span class="sub">${d.total} faces look like ${name}${d.total > d.faces.length ? `; the newest ${d.faces.length} here` : ""}${
+         shownLater ? ` (${shownLater} you left open are set aside until the page is reloaded)` : ""}</span></div>
+    <div class="sub" style="margin-bottom:8px">All selected: click the faces that are <b>not</b> ${name} (or you aren't
+      sure of), then confirm. Deselected faces stay unnamed and may be suggested again; with “…and the rest are not
+      ${name}” they won't be suggested as ${name} again. 🔍 shows the photo.</div>
     <div class="bar">
       <button class="primary" id="confirm">Confirm selected as ${name}</button>
+      <button id="confirmRest" title="Also remember that the deselected faces are not ${name}">…and the rest are not ${name}</button>
       <button id="selAll">Select all</button><button id="selNone">Select none</button>
       <span class="sub" id="selCount"></span>
     </div>
@@ -464,15 +572,19 @@ async function showPersonSuggestions(id) {
   $("#back").onclick = e => { e.preventDefault(); showSuggestions(); };
   $("#selAll").onclick = () => { document.querySelectorAll(".face").forEach(el => el.classList.add("sel")); updateSelCount(); };
   $("#selNone").onclick = () => { document.querySelectorAll(".face").forEach(el => el.classList.remove("sel")); updateSelCount(); };
-  $("#confirm").onclick = async () => {
-    const yes = selected(), no = d.faces.map(f => f.id).filter(f => !yes.includes(f));
+  // rest: also say that the deselected faces aren't this person (else nothing is said about them)
+  const confirmFaces = async rest => {
+    const yes = selected(), left = d.faces.map(f => f.id).filter(f => !yes.includes(f)), no = rest ? left : [];
+    if (!yes.length && !no.length) return alert("Select the faces that are " + d.person.name + ".");
     if (no.length && !confirm(`${yes.length} faces as ${d.person.name}; ${no.length} deselected ones are not ${d.person.name}. OK?`)) return;
     const ok = await act(async () => {
       if (yes.length) await post("/api/people/label", { face_ids: yes, status: "named", name: d.person.name });
       if (no.length) await post("/api/people/reject", { face_ids: no, person_id: id });
     });
-    if (ok) { await loadPeople(); showPersonSuggestions(id); }
+    if (ok) { if (!rest) left.forEach(f => skip.add(f)); await loadPeople(); showPersonSuggestions(id); }
   };
+  $("#confirm").onclick = () => confirmFaces(false);
+  $("#confirmRest").onclick = () => confirmFaces(true);
 }
 
 function tabs() {
