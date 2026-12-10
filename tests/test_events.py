@@ -119,3 +119,38 @@ def test_refine_by_event_and_browse(store):
     assert set(b) < {h.image_id for h in res.hits}
     with pytest.raises(ValueError):
         Refine(events=["x1"])
+
+
+def test_trip_photos_without_gps_get_the_trip_place(store):
+    s = store
+    at_home(s)
+    for day in (12, 13, 14):                                       # a trip: 3 days away
+        add(s, f"2025-04-{day} 09:00:00", AWAY)
+    lone = add(s, "2025-04-13 18:00:00")                           # 9 h from any GPS photo, during the trip
+    home_cam = add(s, "2025-03-05 20:00:00")                       # 8 h after a photo at home: not on a trip
+    s.commit()
+    g = s.guessed_positions()
+    assert g[lone][:2] == pytest.approx(AWAY) and g[lone][2] == 9 * 60
+    assert home_cam not in g
+
+
+def test_copies_share_gps(store):
+    """A copy without GPS (another copy had it added) takes the position: the trip is found from it."""
+    s = store
+    at_home(s)
+    days = []
+    for day in (12, 13, 14):
+        shown = add(s, f"2025-04-{day} 09:00:00")                  # the copy shown: no GPS
+        h = s.conn.execute("SELECT content_hash FROM images WHERE id = ?", (shown,)).fetchone()[0]
+        other = s.upsert_image(root_id=s.root_id, rel_path=f"copy/p{day}.jpg", size=2, mtime=0, content_hash=h)
+        s.conn.execute("UPDATE images SET taken_at = ?, date_source = 'exif', lat = ?, lon = ?, place = ?, "
+                       "place_version = 1 WHERE id = ?",
+                       (f"2025-04-{day} 09:00:00", *AWAY, "Riva del Garda, Trentino, Italy", other))
+        days.append(shown)
+    s.commit()
+    assert not events.compute(s).trips                             # the copies shown have no position
+    assert s.share_positions() == 3
+    s.commit()
+    row = s.conn.execute("SELECT lat, lon, place FROM images WHERE id = ?", (days[0],)).fetchone()
+    assert row[:2] == pytest.approx(AWAY) and row[2].startswith("Riva del Garda")
+    assert len(events.compute(s).trips) == 1 and s.share_positions() == 0

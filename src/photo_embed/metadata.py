@@ -44,6 +44,7 @@ def assign_places(store: Store, data_dir, should_stop: Callable[[], bool] = lamb
     """Name the place of every photo with a GPS position. Downloads the place data on first use."""
     from .geo import PLACE_VERSION, geocoder
 
+    store.share_positions()   # copies of a picture without GPS take it from a copy that has it
     store.clear_places()
     store.commit()   # before a possible download of the place data
     if not store.images_needing_place(1, PLACE_VERSION):

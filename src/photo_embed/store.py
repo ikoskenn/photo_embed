@@ -1362,7 +1362,10 @@ class Store:
 
     def guessed_positions(self) -> dict[int, tuple[float, float, int]]:
         """image id -> (lat, lon, minutes apart) for photos without GPS but with a camera clock time:
-        where the nearest photo with GPS was taken, if it is within GUESS_WINDOW_H hours.
+        where the nearest photo with GPS was taken, if it is within GUESS_WINDOW_H hours; failing that,
+        for a photo on a trip (events.py), where the trip's nearest photo with GPS was taken: a trip is
+        days away from home with nothing at home in between, so its photos are from its places, even
+        those of a camera whose clock is hours off.
 
         Only camera times (EXIF): a date from a file name (WhatsApp images) can be the day an image
         arrived from anyone, anywhere; tested on this library, those guesses were mostly wrong,
@@ -1391,8 +1394,30 @@ class Store:
                 for (iid, _), j, g in zip(todo, best, gap):
                     if g <= GUESS_WINDOW_H * 3600:
                         out[iid] = (rows[j][1], rows[j][2], int(g // 60))
+            self._trip_guesses(out)
         _GUESSES[key] = (gen, out)
         return out
+
+    def _trip_guesses(self, out: dict) -> None:
+        from . import events
+
+        for trip in events.compute(self).trips:
+            ids = [i for e in trip.events for i in e.image_ids]
+            rows = []
+            for k in range(0, len(ids), 900):
+                chunk = ids[k:k + 900]
+                rows += self.conn.execute(
+                    f"SELECT id, taken_at, lat, lon FROM images WHERE id IN ({','.join('?' * len(chunk))})",
+                    chunk).fetchall()
+            t = {r[0]: np.datetime64(r[1][:19].replace(" ", "T"), "s").astype(np.int64) for r in rows}
+            known = [r for r in rows if r[2] is not None and r[3] is not None]
+            if not known:
+                continue
+            kt = np.array([t[r[0]] for r in known])
+            for iid, _, lat, _ in rows:
+                if lat is None and iid not in out:
+                    j = int(np.argmin(np.abs(kt - t[iid])))
+                    out[iid] = (known[j][2], known[j][3], int(abs(kt[j] - t[iid]) // 60))
 
     # ---- events (events.py) ---------------------------------------------------
 
@@ -1651,6 +1676,29 @@ class Store:
         self.conn.execute("UPDATE images SET place = ?, place_names = ?, place_version = ? WHERE id = ?",
                           (place, names, version, image_id))
         self.refresh_text(image_id)
+
+    def share_positions(self) -> int:
+        """Copies of a picture without a GPS position take it (and its place) from a copy that has one.
+
+        Copies are the same picture by their image data; their metadata can differ, as when a program
+        added the position to one copy only. Without this, the copy shown (and its event, trip and place
+        searches) could lack a position another copy has. Reading a copy's metadata again clears its
+        borrowed position, and the next pass gives it back. Returns how many copies got a position."""
+        rows = self.conn.execute(
+            """SELECT i.id, o.lat, o.lon, o.alt, o.place, o.place_names, o.place_version
+               FROM images i
+               JOIN (SELECT content_hash, min(id) AS id FROM images
+                     WHERE lat IS NOT NULL AND lon IS NOT NULL GROUP BY content_hash) s
+                 ON s.content_hash = i.content_hash
+               JOIN images o ON o.id = s.id
+               WHERE i.lat IS NULL AND i.content_hash IS NOT NULL""").fetchall()
+        for iid, lat, lon, alt, place, names, version in rows:
+            self.conn.execute("""UPDATE images SET lat = ?, lon = ?, alt = ?, place = ?, place_names = ?,
+                                 place_version = ? WHERE id = ?""", (lat, lon, alt, place, names, version, iid))
+            self.refresh_text(iid)   # place names are searchable
+        if rows:
+            self._dirty = True
+        return len(rows)
 
     def clear_places(self) -> None:
         """Photos that lost their GPS position (metadata edited) lose their place too."""

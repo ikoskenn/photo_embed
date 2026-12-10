@@ -417,7 +417,7 @@ def execute(store: Store, embedder, q: Query, k: int, *, template: str | None = 
                 if (named & base).any():
                     extra.append(f"{int((named & base).sum())} without GPS, by folder or tag name")
                 if n_guessed:
-                    extra.append(f"{n_guessed} placed by a photo taken within {GUESS_WINDOW_H} h")
+                    extra.append(f"{n_guessed} placed by a photo taken within {GUESS_WINDOW_H} h or on the same trip")
                 if extra:
                     msg += f" (incl. {'; '.join(extra)})"
             else:

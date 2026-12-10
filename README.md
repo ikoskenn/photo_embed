@@ -406,7 +406,11 @@ search> ocr: /nas/shared/photo/some/IMG_1234.jpg
   have no location (photos without GPS still match by folder or tag name).
   A photo without GPS but with a camera clock time is placed where the nearest
   photo with GPS within 3 hours was taken (marked "📍 2 km?"; right within 20 km
-  99% of the time when tested on a family library). Dates from file names
+  99% of the time when tested on a family library). A photo on a trip (days
+  away from home, see Events) is placed where the trip's nearest photo with GPS
+  was taken, even days apart. This also covers a camera whose clock is hours
+  off. Copies of the same picture share a GPS position. If a program added the
+  position to one copy only, the others get it too. Dates from file names
   (WhatsApp images) are never used for this: such an image may come from anyone,
   anywhere, and arrive days later (tested: mostly wrong). Photos of unknown
   location are left out unless you tick *include N photos without location*;
