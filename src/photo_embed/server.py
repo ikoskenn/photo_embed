@@ -29,6 +29,9 @@ from pydantic import BaseModel
 from . import images, themes
 from .geo import PLACE_VERSION
 from .store import PURGE_DAYS, Store
+from . import version as _version
+
+VERSION = _version()   # read once: an update replaces the files under a running server
 
 WEB_DIR = Path(__file__).parent / "web"
 
@@ -469,6 +472,7 @@ def create_app(cfg: ServerConfig) -> FastAPI:
         s = store()
         st = s.stats()
         return dict(
+            version=VERSION,
             model=f"{cfg.model}/{cfg.pretrained}", model_ready=state.model_ready, model_error=state.model_error,
             download=dl.as_json() if (dl := state.download) else None,
             phase=state.phase, detail=dl.text() if dl else state.detail,

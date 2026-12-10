@@ -89,3 +89,21 @@ def test_indexer_start_failure_is_reported(tmp_path, monkeypatch):
                 break
             time.sleep(0.05)
     assert s["model_ready"] and "the indexer failed to start" in s["last_error"] and "metadata" in s["last_error"]
+
+
+def test_version_shown(tmp_path):
+    """The version is in the status (shown in the status panel) and `photo-embed --version`."""
+    import subprocess
+    import sys
+    from importlib.metadata import version
+
+    from starlette.testclient import TestClient
+
+    from photo_embed.server import ServerConfig, create_app
+
+    v = version("photo-embed")
+    app = create_app(ServerConfig(data_dir=tmp_path, model="m", pretrained="p", indexer=False))
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 5000)) as c:
+        assert c.get("/api/status").json()["version"] == v
+    out = subprocess.run([sys.executable, "-m", "photo_embed.cli", "--version"], capture_output=True, text=True)
+    assert out.stdout.strip() == f"photo-embed {v}"

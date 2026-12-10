@@ -679,6 +679,9 @@ def main(argv: list[str] | None = None) -> None:
 
     p = argparse.ArgumentParser(prog="photo-embed", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    from . import version
+
+    p.add_argument("--version", action="version", version=f"photo-embed {version()}")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     pr = sub.add_parser("roots", parents=[common],
