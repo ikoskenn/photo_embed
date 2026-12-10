@@ -697,10 +697,10 @@ function renderSide(p, h = {}) {
     <div class="row"><button id="saveCaption">Save caption</button><span class="sub" id="capMsg"></span></div>
     <h3>Text found in photo${p.ocr_engine ? "" : " (not processed)"}</h3>
     <div class="ocr">${p.ocr_lines.length ? p.ocr_lines.map(l => `<div>${esc(l[0])}</div>`).join("") : "None"}</div>
-    ${p.duplicates.length ? `<h3>Same photo also at</h3><div class="ocr">${p.duplicates.map(d => `<div>${esc(d)}</div>`).join("")}</div>` : ""}
     <h3>File</h3><div class="sub">${esc(p.path)}</div>
     ${p.copies && p.copies.length ? `<h3>Also in</h3>${p.copies.map(c =>
-      `<div class="sub" title="${esc(c.path)}">${esc(c.root)}/${esc(c.rel_path)}${c.backup ? " (backup)" : ""}</div>`).join("")}` : ""}`;
+      `<div class="sub" title="${esc(c.path)}">${esc(c.root)}/${esc(c.rel_path)}${c.backup ? " (backup)" : ""}${
+        c.missing ? ` (missing from disk since ${esc(fmtTime(c.missing))})` : ""}</div>`).join("")}` : ""}`;
   $("#simBtn").onclick = () => runSimilar(p.id, p.name);
   const browseEvent = id => { closeDetail(); $("#q").value = ""; state.refine = { ...noRefine(), events: [id] };
                               state.k = 60; runSearch(true, true); };

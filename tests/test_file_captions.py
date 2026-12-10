@@ -66,6 +66,13 @@ def xp(text):   # Windows' XP* tags: UTF-16LE bytes, zero-terminated
     (jpeg(sub={USER_COMMENT: b"\0" * 64}), None),
     (jpeg(sub={USER_COMMENT: b"METADATA-START\x8cUU\xde\xad\xbe\xef" + bytes(range(1, 40))}), None),
     (jpeg(sub={USER_COMMENT: b"ASCII\0\0\0" + "†".encode() * 20}), None),
+    (jpeg({DESC: "Pysäköinti finnavia".encode()}), "Pysäköinti finnavia"),   # UTF-8 bytes (a phone)
+    (jpeg({DESC: "Çeşme harbour".encode()}), "Çeşme harbour"),
+    (jpeg({DESC: "Ääni".encode("latin-1")}), "Ääni"),                              # real Latin-1 stays
+    (jpeg({DESC: "Muokattu Nokian muokkaussovelluksella"}), None),                 # a phone editor's note
+    (jpeg({DESC: "Edited with Snapseed"}), None),
+    (jpeg({DESC: "Muokattu kuva mökiltä".encode()}), "Muokattu kuva mökiltä"),             # a caption: kept
+    (jpeg({DESC: "Made in heaven: our wedding"}), "Made in heaven: our wedding"),
     (jpeg(), None),
 ])
 def test_read_caption(data, expected):
@@ -115,6 +122,25 @@ def test_photos_read_before_are_read_again(tmp_path):
     assert backfill_meta(store) == 1
     assert store.stats()["meta_pending"] == 0 and store.photo(a)["file_caption"] == "Regatta prize giving"
     assert store.conn.execute("SELECT count(*) FROM text_fts WHERE text_fts MATCH 'notes : prize'").fetchone()[0] == 1
+
+
+def test_upgrade_reads_captioned_photos_again(tmp_path):
+    """v10: photos with a caption are read again (captions are read better), the rest are not."""
+    import sqlite3
+
+    store, root, _ = library(tmp_path)
+    a = store.upsert_image(root_id=root.id, rel_path="a.jpg", size=1, mtime=0, content_hash="ha",
+                           meta={"file_caption": "PysÃ¤kÃ¶inti"})
+    store.upsert_image(root_id=root.id, rel_path="b.jpg", size=1, mtime=0, content_hash="hb", meta={})
+    store.commit()
+    store.conn.close()
+    conn = sqlite3.connect(tmp_path / "data" / "index.sqlite")
+    conn.execute("UPDATE meta SET value = '9' WHERE key = 'schema_version'")
+    conn.commit()
+    conn.close()
+    store = Store(tmp_path / "data" / "index.sqlite")
+    pending = store.conn.execute("SELECT id FROM images WHERE meta_version IS NULL").fetchall()
+    assert pending == [(a,)]
 
 
 def test_upgrade_adds_the_column(tmp_path):

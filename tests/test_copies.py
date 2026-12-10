@@ -152,3 +152,24 @@ def test_status_counts_pictures_and_files(tmp_path):
     store.commit()
     st = store.stats()
     assert (st["images"], st["pictures"]) == (4, 3)
+
+
+def test_copies_list_missing_last_and_not_removed_folders(tmp_path):
+    """One "Also in" list: copies missing from disk come last, marked; copies in removed folders
+    aren't listed."""
+    import numpy as np
+
+    from photo_embed.store import Store
+
+    store = Store(tmp_path / "index.sqlite")
+    roots = {n: store.add_root(n, str(tmp_path / n)) for n in ("a", "b", "c", "gone")}
+    ids = {n: store.upsert_image(root_id=r.id, rel_path="x.jpg", size=1, mtime=0, content_hash="h")
+           for n, r in roots.items()}
+    for i in ids.values():
+        store.put_embedding(i, "m", np.eye(4, dtype=np.float32)[0])
+    store.set_missing([ids["b"]])
+    store.soft_remove_root(roots["gone"].id)
+    store.commit()
+    got = [(c["root"], bool(c["missing"])) for c in store.copies(ids["a"])]
+    assert got == [("c", False), ("b", True)]
+    assert "duplicates" not in store.photo(ids["a"])

@@ -27,7 +27,7 @@ import numpy as np
 
 from .library import nfc, resolve_path
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 PURGE_DAYS = 30  # removed roots keep their index data this long (restorable)
 
 SCHEMA = """
@@ -401,6 +401,10 @@ class Store:
             # v9: captions stored in the files (read with the other metadata: META_VERSION 2)
             if "file_caption" not in [r[1] for r in self.conn.execute("PRAGMA table_info(images)")]:
                 self.conn.execute("ALTER TABLE images ADD COLUMN file_caption TEXT")
+        if version < 10:
+            # v10: captions read better (UTF-8 read as Latin-1 repaired, editor notes left out):
+            # the photos with one are read again
+            self.conn.execute("UPDATE images SET meta_version = NULL WHERE file_caption IS NOT NULL")
         self.conn.execute("UPDATE meta SET value = ? WHERE key = 'schema_version'", (str(SCHEMA_VERSION),))
         self._dirty = True
         self.commit()
@@ -1481,14 +1485,17 @@ class Store:
         return mat, meta, taken, aliases
 
     def copies(self, image_id: int) -> list[dict]:
-        """The other files with the same picture (identical image data) in the library."""
-        return [dict(id=r[0], root=r[1], rel_path=r[2], path=os.path.join(r[3], r[2]), backup=bool(r[4]))
+        """The other files with the same picture (identical image data) in the library: the ones in
+        backup folders after the others, files missing from disk last (`missing`: since when)."""
+        return [dict(id=r[0], root=r[1], rel_path=r[2], path=os.path.join(r[3], r[2]), backup=bool(r[4]),
+                     missing=r[5])
                 for r in self.conn.execute(
-                    """SELECT o.id, r.name, o.rel_path, r.path, r.backup FROM images i
+                    """SELECT o.id, r.name, o.rel_path, r.path, r.backup, o.missing_since FROM images i
                        JOIN images o ON o.content_hash = i.content_hash AND o.id <> i.id
                        JOIN roots r ON r.id = o.root_id
-                       WHERE i.id = ? AND o.missing_since IS NULL AND r.removed_at IS NULL
-                       ORDER BY r.backup, r.name COLLATE NOCASE, o.rel_path""", (image_id,))]
+                       WHERE i.id = ? AND r.removed_at IS NULL
+                       ORDER BY o.missing_since IS NOT NULL, r.backup, r.name COLLATE NOCASE, o.rel_path""",
+                    (image_id,))]
 
     def scores(self, query_vec: np.ndarray, model: str) -> tuple[list[tuple], np.ndarray]:
         """(meta rows, cosine scores) for every visible image embedded with `model`.
@@ -1528,9 +1535,6 @@ class Store:
         (iid, root_name, root_path, root_status, rel, size, mtime, chash,
          width, height, taken_at, thumb, missing, date_source, *exif, place) = row
         ocr = self.ocr_lines(iid)
-        dupes = self.conn.execute(
-            """SELECT r.name, i.rel_path FROM images i JOIN roots r ON r.id = i.root_id
-               WHERE i.content_hash = ? AND i.id != ?""", (chash, iid)).fetchall() if chash else []
         return dict(
             id=iid, root=root_name, root_path=root_path, root_status=root_status, rel_path=rel,
             path=os.path.join(root_path, rel), folder=os.path.dirname(rel), name=os.path.basename(rel),
@@ -1540,7 +1544,6 @@ class Store:
             ocr_engine=ocr[0] if ocr else None, ocr_lines=ocr[1] if ocr else [],
             tags=self.tags_for(chash) if chash else [], caption=self.caption_for(chash) if chash else None,
             people=[dict(id=p, name=n) for p, n in self.people_in_images([iid]).get(iid, [])],
-            duplicates=[f"{n}/{p}" for n, p in dupes],
         )
 
     def original_path(self, image_id: int) -> str | None:

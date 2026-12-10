@@ -131,7 +131,7 @@ _FILLER = {"olympus digital camera", "sony dsc", "digital camera", "default", "e
            "exif jpeg picture", "image", "picture", "photo", "untitled", "no title", "none", "description",
            "samsung", "dcim", "user comments", "screenshot", "lg", "huawei", "kodak", "minolta dsc",
            "konica minolta digital camera", "camera", "hdr", "panorama", "processed with vsco", "vivo"}
-_FILLER_START = ("created with", "processed with", "edited with", "lead technologies", "metadata-start",
+_FILLER_START = ("lead technologies", "metadata-start",
                  "copyright", "(c)", "©", "<kenox", "<digimax", "jkjk", "dcim/", "dcim\\")   # dcim: a camera's folder
 
 
@@ -168,12 +168,37 @@ def _user_comment(v) -> str | None:
     return None   # undefined or JIS: no way to tell text from binary
 
 
+# notes a phone's or a program's editor adds: "Muokattu Nokian muokkaussovelluksella", "Edited with
+# Snapseed", "Redigerad med Foton". Only that form ("edited with <an app>"): a caption that just
+# starts with "Muokattu" is kept.
+_EDITOR_NOTE = re.compile(
+    r"(muokattu|käsitelty|tehty|luotu)\s+(\S+\s+){0,3}\S*(sovelluksella|ohjelmalla|ohjelmistolla|editorilla)"
+    r"|(edited|created|processed|enhanced|retouched)\s+(with|using|in)\s+[a-z][\w.+-]*(\s+[\w.+-]+){0,3}"
+    r"|(redigerad|bearbetad|skapad)\s+(med|i)\s+[a-zåäö][\w.+-]*(\s+[\w.+-]+){0,3}",
+    re.IGNORECASE)
+
+
+def fix_mojibake(text: str) -> str:
+    """UTF-8 text read as Latin-1 or Windows-1252 ("PysÃ¤kÃ¶inti" -> "Pysäköinti"), as some phones'
+    captions come out. Only changed when the bytes really are UTF-8: real Latin-1 text ("Ääni")
+    isn't valid UTF-8 and stays as it is."""
+    if text.isascii():
+        return text
+    for enc in ("latin-1", "cp1252"):
+        try:
+            fixed = text.encode(enc).decode("utf-8")
+        except (UnicodeEncodeError, UnicodeDecodeError):
+            continue
+        return fixed
+    return text
+
+
 def is_caption(text: str | None) -> bool:
     """A person's words, not filler a camera wrote or binary data."""
     if not text:
         return False
     low = " ".join(text.lower().split())
-    if low in _FILLER or low.startswith(_FILLER_START):
+    if low in _FILLER or low.startswith(_FILLER_START) or _EDITOR_NOTE.fullmatch(low):
         return False
     chars = [c for c in text if not c.isspace()]
     alnum = sum(c.isalnum() for c in chars)
@@ -239,6 +264,8 @@ def read_caption(img: Image.Image, exif=None) -> str | None:
             text = get()
         except Exception:
             continue
+        if text:
+            text = fix_mojibake(text)
         if is_caption(text):
             return text[:CAPTION_MAX]
     return None
