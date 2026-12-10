@@ -185,3 +185,12 @@ def test_notes_groups_and_name_splits(tmp_path):
     assert store.rename_person(pid["Eino K. (purjehdus)"], "Venla") == pid["Venla"]   # merge keeps groups
     store.delete_person(pid["Venla"])
     assert store.person_groups() == [("futis", 2), ("purjehdus", 2)]
+
+
+def test_providers():
+    """CoreML only on a Mac, and only the back ends this ONNX Runtime has; the processor always."""
+    cpu, coreml, cuda = "CPUExecutionProvider", "CoreMLExecutionProvider", "CUDAExecutionProvider"
+    assert faces.providers("darwin", [coreml, "AzureExecutionProvider", cpu]) == [coreml, cpu]
+    assert faces.providers("win32", [coreml, cpu]) == [cpu]
+    assert faces.providers("win32", [cuda, cpu]) == [cuda, cpu]
+    assert faces.providers("linux", [cpu]) == [cpu]

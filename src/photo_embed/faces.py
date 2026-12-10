@@ -59,6 +59,14 @@ def available() -> bool:
     return all(importlib.util.find_spec(m) is not None for m in ("insightface", "onnxruntime"))
 
 
+def providers(platform: str, available: list[str]) -> list[str]:
+    """The ONNX Runtime back ends to use, best first, of those this installation has: CoreML only on
+    a Mac (asking for it elsewhere failed on Windows: "failed to create a CoreML session"), CUDA with
+    an NVIDIA GPU, else the processor."""
+    wanted = (["CoreMLExecutionProvider"] if platform == "darwin" else []) + ["CUDAExecutionProvider"]
+    return [p for p in wanted if p in available] + ["CPUExecutionProvider"]
+
+
 class FaceModel:
     """InsightFace detection + recognition. Loads (and downloads, once) on first use."""
 
@@ -70,9 +78,10 @@ class FaceModel:
         if self._app is None:
             from insightface.app import FaceAnalysis
 
+            import onnxruntime
+
             app = FaceAnalysis(name=MODEL, allowed_modules=["detection", "recognition"],
-                               providers=["CoreMLExecutionProvider", "CUDAExecutionProvider",
-                                          "CPUExecutionProvider"])
+                               providers=providers(sys.platform, onnxruntime.get_available_providers()))
             app.prepare(ctx_id=0, det_size=(DET_SIZE, DET_SIZE))
             self._app = app
         return self._app
