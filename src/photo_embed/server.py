@@ -707,9 +707,15 @@ def create_app(cfg: ServerConfig) -> FastAPI:
 
     @app.get("/api/people/groups")
     def people_groups(offset: int = 0, limit: int = 6, small: bool = False, regroup: bool = False,
-                      shown: int = 60):
+                      shown: int = 60, hide_suggested: bool = False):
+        """Groups of unnamed faces, biggest first. `hide_suggested`: leave out the faces offered on the
+        Suggestions tab (they look like someone named), so the people not named yet come first."""
+        from .people import probable, without
         s = store()
         groups, n_small = face_groups.get(s, min_px=0 if small else MIN_PX, force=regroup)
+        hidden = 0
+        if hide_suggested:
+            groups, hidden = without(groups, probable(s).by_face)
         page = groups[max(0, offset): max(0, offset) + max(1, min(limit, 100))]
         sugg = Suggester.load(s) if page else None
         names = {p["id"]: p["name"] for p in s.people()} if page else {}
@@ -722,8 +728,8 @@ def create_app(cfg: ServerConfig) -> FastAPI:
                 if hit:
                     best = dict(id=hit[0], name=names.get(hit[0]), sim=round(hit[1], 3))
             out.append(dict(size=len(g), faces=faces_json(s, show), suggest=best))
-        return dict(groups=out, total=len(groups), small=n_small, singles=sum(len(g) == 1 for g in groups),
-                    counts=s.face_counts())
+        return dict(groups=out, total=len(groups), small=n_small, hidden=hidden,
+                    singles=sum(len(g) == 1 for g in groups), counts=s.face_counts())
 
     @app.get("/api/photos/{image_id}/faces")
     def photo_faces(image_id: int):

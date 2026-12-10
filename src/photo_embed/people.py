@@ -60,6 +60,20 @@ def group(emb: np.ndarray, threshold: float = GROUP_SIM) -> list[np.ndarray]:
     return groups
 
 
+def without(groups: list[np.ndarray], face_ids) -> tuple[list[np.ndarray], int]:
+    """`groups` with these faces taken out (empty groups dropped, biggest first again), and how many
+    were taken out."""
+    if not groups:
+        return [], 0
+    out = np.fromiter((int(f) for f in face_ids), dtype=np.int64)
+    sizes = [len(g) for g in groups]
+    keep = ~np.isin(np.concatenate(groups), out)
+    parts = np.split(keep, np.cumsum(sizes)[:-1])
+    left = [g[k] for g, k in zip(groups, parts) if k.any()]
+    left.sort(key=len, reverse=True)
+    return left, int((~keep).sum())
+
+
 class Suggester:
     """Who an unnamed face or group most likely is, among the named people."""
 

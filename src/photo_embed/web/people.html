@@ -189,20 +189,35 @@ async function loadPeople() {
 
 // ---- naming groups --------------------------------------------------------------------
 
+// Leave out faces that look like someone named: they are on the Suggestions tab. On unless turned off.
+const hideSuggested = () => localStorage.getItem("hideSuggested") !== "0";
+const groupOpts = () => `&small=${st.small}&hide_suggested=${hideSuggested()}`;
+const hiddenNote = d => d.hidden ? ` ${d.hidden} faces that look like someone named are on
+  <a href="#suggestions" class="toSugg">Suggestions</a>.` : "";
+
+function wireHidden() {
+  document.querySelectorAll(".toSugg").forEach(a => a.onclick = e => { e.preventDefault(); showSuggestions(); });
+  if ($("#showHidden")) $("#showHidden").onclick = e => {
+    e.preventDefault(); localStorage.setItem("hideSuggested", "0"); st.offset = 0; showNaming();
+  };
+}
+
 async function showNaming(opts = {}) {
   st.tab = "name"; st.person = null; tabs();
-  const d = await api(`/api/people/groups?offset=${st.offset}&limit=1&small=${st.small}${opts.regroup ? "&regroup=true" : ""}`);
+  const d = await api(`/api/people/groups?offset=${st.offset}&limit=1${groupOpts()}${opts.regroup ? "&regroup=true" : ""}`);
   $("#counts").textContent = countsText(d.counts);
   if (!d.groups.length) {
     if (st.offset > 0 && d.total) { st.offset = 0; return showNaming(); }
-    $("#main").innerHTML = `<div class="empty">No unnamed faces left${d.small && !st.small ?
-      ` (except ${d.small} small ones: <a href="#" id="showSmall">show them</a>)` : ""}.</div>`;
+    $("#main").innerHTML = `<div class="empty">No unnamed faces left here${d.small && !st.small ?
+      ` (except ${d.small} small ones: <a href="#" id="showSmall">show them</a>)` : ""}.${hiddenNote(d)}${d.hidden ?
+      ` <a href="#" id="showHidden">Show them here too</a>` : ""}</div>`;
+    wireHidden();
     if ($("#showSmall")) $("#showSmall").onclick = e => { e.preventDefault(); st.small = true; showNaming(); };
     return;
   }
   st.batch = d.groups[0].size <= BATCH_MAX;
   if (st.batch) {  // small groups and single faces: many on one page, nothing selected
-    const b = await api(`/api/people/groups?offset=${st.offset}&limit=60&small=${st.small}`);
+    const b = await api(`/api/people/groups?offset=${st.offset}&limit=60${groupOpts()}`);
     const page = [];
     let n = 0;
     for (const g of b.groups) { if (g.size > BATCH_MAX || n + g.faces.length > 60) break; page.push(g); n += g.faces.length; }
@@ -224,6 +239,9 @@ function renderNaming(d, groups) {
       <span class="sub">group ${st.offset + 1} of ${d.total}</span>
       <label class="sub" style="margin-left:auto"><input type="checkbox" id="small" ${st.small ? "checked" : ""}>
         include small faces${d.small && !st.small ? ` (${d.small} left out)` : ""}</label>
+      <label class="sub" title="Faces that look like someone already named are left out here: confirm them on the Suggestions tab. Nothing is lost: every unnamed face is offered on one of the two tabs.">
+        <input type="checkbox" id="hideSugg" ${hideSuggested() ? "checked" : ""}>
+        hide look-alikes of named people${d.hidden ? ` (${d.hidden})` : ""}</label>
       <button id="regroup" title="Group the unnamed faces again (new faces are added automatically every minute)">Regroup</button>
     </div>
     <div class="sub" style="margin-bottom:8px">${st.batch
@@ -247,6 +265,7 @@ function renderNaming(d, groups) {
   wireFaces($("#faces"), faces);
   updateSelCount();
   $("#small").onchange = e => { st.small = e.target.checked; st.offset = 0; showNaming(); };
+  $("#hideSugg").onchange = e => { localStorage.setItem("hideSuggested", e.target.checked ? "1" : "0"); st.offset = 0; showNaming(); };
   $("#regroup").onclick = () => { st.offset = 0; showNaming({ regroup: true }); };
   $("#doName").onclick = () => nameSelected();
   $("#doStranger").onclick = () => mark(selected(), "stranger");

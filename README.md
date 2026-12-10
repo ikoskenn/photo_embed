@@ -274,6 +274,11 @@ photos show up there as their faces are found. Deselect the wrong ones (and
 the ones you aren't sure of) and confirm: the deselected ones stay unnamed and
 may be suggested again later. "…and the rest are not them" also remembers the
 deselected ones as "not them": they aren't suggested as that person again.
+On **Name faces**, *hide look-alikes of named people* (on unless you turn it
+off) leaves those faces out of the groups, so people you haven't named yet come
+first instead of more faces of people you have. Every unnamed face is still
+offered on one of the two tabs, and Skip only moves to the next group: skipped
+groups come round again.
 
 **A person's profile** (click someone in People): about 10 faces spread over
 the years they appear in (▶ Play shows them one after another), the people most

@@ -104,6 +104,16 @@ def test_grouping():
     assert sorted(groups[0].tolist()) == [0, 2, 3] and len(groups) == 3          # biggest first, others alone
 
 
+def test_without():
+    from photo_embed.people import without
+
+    groups = [np.array([1, 2, 3]), np.array([4, 5]), np.array([6])]
+    left, n = without(groups, {1: None, 2: None, 6: None})
+    assert [g.tolist() for g in left] == [[4, 5], [3]] and n == 3              # biggest first again, empty gone
+    assert without([], [1]) == ([], 0)
+    assert [g.tolist() for g in without(groups, [])[0]] == [[1, 2, 3], [4, 5], [6]]
+
+
 def test_naming_flow(tmp_path):
     from photo_embed.people import Groups, Suggester
 
