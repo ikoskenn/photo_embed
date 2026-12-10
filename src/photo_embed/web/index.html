@@ -872,8 +872,10 @@ async function refreshStatus() {
     $("#statusText").textContent = text;
     $("#statusPanel").innerHTML = `
       <div><b>Indexer:</b> ${esc(s.phase)}${s.detail ? " – " + esc(s.detail) : ""}</div>
-      <div class="sub">Model ${esc(s.model)} · last scan ${esc(fmtTime(s.last_scan_at))}</div>
+      <div class="sub">Model ${esc(s.model)}${s.device ? ` on ${s.device === "cuda" ? "the NVIDIA GPU"
+        : s.device === "mps" ? "the Apple GPU" : "the CPU"}` : ""} · last scan ${esc(fmtTime(s.last_scan_at))}</div>
       ${s.model_error ? `<div class="warnbox">${esc(s.model_error)}</div>` : ""}
+      ${s.device_note ? `<div class="warnbox">${esc(s.device_note)}</div>` : ""}
       ${s.last_error ? `<div class="warnbox">Last error: ${esc(s.last_error)}</div>` : ""}
       <table>${s.roots.map(r => `<tr>
         <td><span class="dot ${r.status === "online" ? "ok" : r.status === "offline" ? "bad" : ""}"></span></td>
@@ -978,7 +980,10 @@ function rootState(r) {
 }
 function renderLibrary() {
   const d = lib.data;
-  $("#libPhase").textContent = d.phase && d.phase !== "idle" ? `${d.phase}${d.detail ? " – " + d.detail : ""}` : "";
+  // the model failed: nothing is scanned until it loads, so say why (not just "error")
+  $("#libPhase").innerHTML = d.model_error
+    ? `<span class="bad-text">The photos can't be analysed: ${esc(d.model_error)}. Folders you add are scanned once it works.</span>`
+    : d.phase && d.phase !== "idle" ? esc(`${d.phase}${d.detail ? " – " + d.detail : ""}`) : "";
   const live = d.roots.filter(r => !r.removed_at), removed = d.roots.filter(r => r.removed_at);
   $("#rootList").innerHTML = live.length ? live.map(r => {
     const [cls, label] = rootState(r);

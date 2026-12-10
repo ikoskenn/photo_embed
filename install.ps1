@@ -12,7 +12,8 @@
 #   PHOTO_EMBED_NO_SERVICE=1   install only: no background task, no browser
 #   PHOTO_EMBED_NO_BROWSER=1   don't open the browser
 #   PHOTO_EMBED_TORCH=cpu      the PyTorch build (uv's --torch-backend: cpu, auto, cu128, ...);
-#                              default: auto with an NVIDIA driver, else cpu
+#                              default: auto with an NVIDIA driver (cu126 for GPUs older than
+#                              CUDA capability 7.5), else cpu
 
 function Install-PhotoEmbed {
     $ErrorActionPreference = "Stop"
@@ -66,8 +67,18 @@ function Install-PhotoEmbed {
     #    choice (CUDA), else the much smaller CPU build. Not uv's choice everywhere: it picks the
     #    Intel GPU build ("xpu") for Intel graphics, which photo-embed doesn't use and which fails
     #    without Intel's GPU runtime ("Error loading ...\torch\lib\shm.dll").
+    #    Newer CUDA builds leave out GPUs older than capability 7.5 (e.g. Pascal: GTX 10x0, Quadro P);
+    #    the CUDA 12.6 build still has them.
     $Torch = if ($env:PHOTO_EMBED_TORCH) { $env:PHOTO_EMBED_TORCH }
-             elseif (Get-Command nvidia-smi -ErrorAction SilentlyContinue) { "auto" } else { "cpu" }
+             elseif (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
+                 $Cap = 0.0
+                 try {
+                     $Line = (& nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>$null | Select-Object -First 1)
+                     if ($Line) { [void][double]::TryParse($Line.Trim(), [Globalization.NumberStyles]::Float,
+                                                           [Globalization.CultureInfo]::InvariantCulture, [ref]$Cap) }
+                 } catch {}
+                 if ($Cap -gt 0 -and $Cap -lt 7.5) { "cu126" } else { "auto" }
+             } else { "cpu" }
     $Xpu = Get-ChildItem (Join-Path $ToolDir "Lib\site-packages") -Directory -Filter "torch-*+xpu.dist-info" -ErrorAction SilentlyContinue
     if ($Torch -ne "xpu" -and $Xpu) {
         Say "Replacing the Intel GPU build of PyTorch that an earlier install chose"

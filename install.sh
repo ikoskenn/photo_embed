@@ -13,7 +13,8 @@
 #   PHOTO_EMBED_NO_SERVICE=1   install only: no background service, no browser
 #   PHOTO_EMBED_NO_BROWSER=1   don't open the browser
 #   PHOTO_EMBED_TORCH=cpu      the PyTorch build (uv's --torch-backend: cpu, auto, cu128, ...);
-#                              default: auto on a Mac or with an NVIDIA driver, else cpu
+#                              default: auto on a Mac or with an NVIDIA driver (cu126 for GPUs
+#                              older than CUDA capability 7.5), else cpu
 set -eu
 
 REPO="ikoskenn/photo_embed"
@@ -76,7 +77,14 @@ fi
 #    Not uv's choice everywhere: it picks the Intel GPU build ("xpu") for Intel graphics, which
 #    photo-embed doesn't use and which fails without Intel's GPU runtime.
 if [ -n "${PHOTO_EMBED_TORCH:-}" ]; then TORCH="$PHOTO_EMBED_TORCH"
-elif [ "$(uname -s)" = "Darwin" ] || command -v nvidia-smi >/dev/null 2>&1; then TORCH=auto
+elif [ "$(uname -s)" = "Darwin" ]; then TORCH=auto
+elif command -v nvidia-smi >/dev/null 2>&1; then
+    # Newer CUDA builds leave out GPUs older than capability 7.5 (e.g. Pascal: GTX 10x0, Quadro P);
+    # the CUDA 12.6 build still has them.
+    CAP=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -n1 | tr -d ' \r')
+    if [ -n "$CAP" ] && awk -v c="$CAP" 'BEGIN { exit !(c + 0 > 0 && c + 0 < 7.5) }'; then TORCH=cu126
+    else TORCH=auto
+    fi
 else TORCH=cpu
 fi
 if [ "$TORCH" != "xpu" ] && ls -d "$TOOL_DIR"/lib/python*/site-packages/torch-*+xpu.dist-info >/dev/null 2>&1; then

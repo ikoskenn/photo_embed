@@ -55,6 +55,8 @@ class ServerState:
     detail: str = ""
     model_ready: bool = False
     model_error: str | None = None
+    device: str | None = None                    # where the model runs: cuda, mps or cpu
+    device_note: str | None = None               # why a GPU there isn't used
     download: object = None   # download.Progress while the model is being downloaded (first start)
     last_scan_at: float | None = None
     last_index: dict = field(default_factory=dict)
@@ -235,11 +237,15 @@ def create_app(cfg: ServerConfig) -> FastAPI:
             from .embedder import Embedder
 
             holder["embedder"] = Embedder(cfg.model, cfg.pretrained, cfg.device)
+            state.device = getattr(holder["embedder"], "device", None)
+            state.device_note = getattr(holder["embedder"], "device_note", None)
             state.model_ready = True
             state.phase, state.detail = "idle", ""
         except Exception as e:  # pragma: no cover - surfaced in the UI
             traceback.print_exc()   # into the log, for the details
-            state.model_error = f"model failed to load: {e}"
+            msg = str(e).strip()
+            msg = msg if len(msg) <= 300 else msg[:300] + "… (the rest is in the log)"
+            state.model_error = f"model failed to load: {msg}"
             state.phase = "error"
             return
         finally:
@@ -474,6 +480,7 @@ def create_app(cfg: ServerConfig) -> FastAPI:
         return dict(
             version=VERSION,
             model=f"{cfg.model}/{cfg.pretrained}", model_ready=state.model_ready, model_error=state.model_error,
+            device=state.device, device_note=state.device_note,
             download=dl.as_json() if (dl := state.download) else None,
             phase=state.phase, detail=dl.text() if dl else state.detail,
             last_scan_at=state.last_scan_at,
@@ -520,7 +527,8 @@ def create_app(cfg: ServerConfig) -> FastAPI:
         s = store()
         counts = s.root_counts()
         return dict(roots=[root_json(r, counts) for r in s.roots(include_removed=True)], purge_days=PURGE_DAYS,
-                    phase=state.phase, detail=state.detail, native_picker=sys.platform == "darwin")
+                    phase=state.phase, detail=state.detail, native_picker=sys.platform == "darwin",
+                    model_error=state.model_error, device_note=state.device_note)
 
     @app.get("/api/fs/list")
     def fs_list(request: Request, path: str = "~"):
