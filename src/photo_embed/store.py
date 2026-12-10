@@ -1677,6 +1677,14 @@ class Store:
                           (place, names, version, image_id))
         self.refresh_text(image_id)
 
+    def positions_to_share(self) -> bool:
+        """Is there a copy without a GPS position whose picture has one in another copy?"""
+        return self.conn.execute(
+            """SELECT 1 FROM images i WHERE i.lat IS NULL AND i.content_hash IS NOT NULL AND EXISTS
+               (SELECT 1 FROM images o WHERE o.content_hash = i.content_hash
+                                              AND o.lat IS NOT NULL AND o.lon IS NOT NULL) LIMIT 1"""
+        ).fetchone() is not None
+
     def share_positions(self) -> int:
         """Copies of a picture without a GPS position take it (and its place) from a copy that has one.
 

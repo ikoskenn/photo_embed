@@ -149,8 +149,9 @@ def test_copies_share_gps(store):
         days.append(shown)
     s.commit()
     assert not events.compute(s).trips                             # the copies shown have no position
+    assert s.positions_to_share()                                  # the server loop runs the pass for this
     assert s.share_positions() == 3
     s.commit()
     row = s.conn.execute("SELECT lat, lon, place FROM images WHERE id = ?", (days[0],)).fetchone()
     assert row[:2] == pytest.approx(AWAY) and row[2].startswith("Riva del Garda")
-    assert len(events.compute(s).trips) == 1 and s.share_positions() == 0
+    assert len(events.compute(s).trips) == 1 and s.share_positions() == 0 and not s.positions_to_share()

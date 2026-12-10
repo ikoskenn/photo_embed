@@ -343,7 +343,8 @@ def create_app(cfg: ServerConfig) -> FastAPI:
                         indexer.run(bg, should_stop=lambda: stop.is_set() or wake.is_set(), on_batch=progress)
                     finally:
                         lock.release()
-                if (bg.stats()["meta_pending"] or bg.images_needing_place(1, PLACE_VERSION)) and lock.acquire():
+                if ((bg.stats()["meta_pending"] or bg.images_needing_place(1, PLACE_VERSION)
+                     or bg.positions_to_share()) and lock.acquire()):
                     try:
                         state.phase, state.detail = "reading metadata", ""
 
