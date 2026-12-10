@@ -329,7 +329,7 @@ def _add_hints(store: Store, q: Query, hits: list[Hit], code_alternatives: list[
         h.why = why[:MAX_HINTS]
 
 
-def run_search(store: Store, embedder, query: str, k: int, *, lang: str = "en", text_only: bool = False,
+def run_search(store: Store, embedder, query: str, k: int, *, lang: str | None = None, text_only: bool = False,
                use_dates: bool = True, template: str | None = None, today: date | None = None,
                probable: bool = False, refine: Refine | None = None, unlocated: bool = False) -> SearchResult:
     q = interpret(query, store, lang=lang, text_only=text_only, use_dates=use_dates, today=today, probable=probable,

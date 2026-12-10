@@ -76,12 +76,14 @@ class NameIndex:
 
     def match(self, word: str) -> set[str]:
         known = self._lemma_forms(word, self.lemmatizer)
-        forms = {word.upper()} | known
-        if not known and self.query_fallback is not None:  # unknown word: guess
-            forms |= self._lemma_forms(word, self.query_fallback)
         out: set[str] = set()
-        for form in forms:
+        for form in {word.upper()} | known:
             out |= self.by_form.get(form, set())
+        if not known and self.query_fallback is not None:  # unknown word: guess its base forms
+            # A guess matches a name only as written, not through the name's own analyses: an
+            # English "marine" is guessed as "mari", which Voikko also finds in "Maria" (the
+            # partitive of Mari); "Kauklahdessa" -> "kauklahti" still matches a folder "Kauklahti".
+            out |= self._lemma_forms(word, self.query_fallback) & self.tokens
         return out
 
 

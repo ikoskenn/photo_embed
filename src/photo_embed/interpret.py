@@ -30,7 +30,8 @@ Rules, in order (kept simple and predictable):
 
 Words checked against folder, place and tag names (boost words, negated words)
 also match other forms of the same word found there ("Espoossa" ~ Espoo; see
-morph.py). The forms found are recorded in `Query.forms`.
+morph.py), unless the language is set to English or Swedish. The forms found
+are recorded in `Query.forms`.
 """
 
 from __future__ import annotations
@@ -233,17 +234,24 @@ def default_translate(text: str, lang: str) -> str:
     return text
 
 
-def interpret(text: str, store=None, *, lang: str = "en", text_only: bool = False, use_dates: bool = True,
+def interpret(text: str, store=None, *, lang: str | None = None, text_only: bool = False, use_dates: bool = True,
               today: date | None = None, probable: bool = False, unlocated: bool = False,
               translate: Callable[[str, str], str] = default_translate) -> Query:
     """Turn a typed query into a Query. `store` is used to tell names (folders,
-    places, tags) from visual things; without it, negated words are visual."""
+    places, tags) from visual things; without it, negated words are visual. `lang`: "auto"
+    (detected), "fi", "sv" or "en" as chosen; None: English, not translated, and words still
+    match Finnish forms of names."""
+    chosen = lang
+    lang = lang or "en"
     if lang == "auto":
         lang = detect_language(text)
     q = Query(lang=lang)
     items: list[Cond] = []
     nots: list[Cond] = []
-    index = _name_index(store)
+    # Other forms of a word (Finnish endings: "Espoossa" ~ Espoo) unless the query is said to be in
+    # English or Swedish: "marine" isn't a Finnish word, its "forms" would be guesses. A detected
+    # language isn't trusted for this (one Finnish word is easily taken for English).
+    index = _name_index(store) if chosen not in ("en", "sv") else None
     persons = _person_names(store) if not text_only else None
 
     rest, negs = split_negations(text)

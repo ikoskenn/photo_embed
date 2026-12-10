@@ -346,7 +346,7 @@ def show(hits: list[Hit], args, title: str, query_image: str | None = None) -> N
             subprocess.run(["open", str(out)], check=False)
 
 
-def run_text_query(store, emb, args, query: str, lang: str = "en", text_only: bool = False) -> None:
+def run_text_query(store, emb, args, query: str, lang: str | None = None, text_only: bool = False) -> None:
     from .search import run_search
 
     res = run_search(store, emb, query, args.k, lang=lang, text_only=text_only,

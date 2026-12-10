@@ -57,3 +57,21 @@ def test_voikko_if_installed():
         pytest.skip("libvoikko not installed")
     ratio, wrong = score(NameIndex(vocabulary(), voikko, query_fallback=RuleLemmatizer()))
     assert ratio == 1.0 and wrong == []
+
+
+def test_guess_matches_names_only_as_written():
+    """A guessed base form of a word the analyzer doesn't know ("marine" -> "mari") matches a name
+    as written, not through the name's own analyses ("Maria", also the partitive of "Mari")."""
+    from photo_embed.morph import NameIndex, RuleLemmatizer
+
+    class Known:   # stands in for Voikko: knows the names, not the English word
+        name = "known"
+        LEMMAS = {"maria": {"maria", "mari"}, "kauklahti": {"kauklahti"}}
+
+        def lemmas(self, word):
+            return self.LEMMAS.get(word, set())
+
+    idx = NameIndex(["MARIA", "KAUKLAHTI"], Known(), query_fallback=RuleLemmatizer())
+    assert idx.match("marine") == set()
+    assert idx.match("maria") == {"MARIA"}
+    assert idx.match("kauklahdessa") == {"KAUKLAHTI"}   # an unknown inflected name: still found
