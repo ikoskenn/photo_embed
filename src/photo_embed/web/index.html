@@ -444,7 +444,7 @@ function renderFilters(data) {
         p.probable && p.probable_found ? ` <small>(+${p.probable_found} probably)</small>` : ""}
       <button data-person="${i}" title="Remove this person filter">×</button></span>`;
   });
-  if ((data.people || []).length || (data.negations || []).some(n => n.kind === "person"))
+  if ((data.people || []).length || (data.negations || []).some(n => n.kind === "person") || state.refine.people.length)
     html += `<label class="sub" title="Also photos with unnamed faces that look very much like them (a guess: name them on the People page to be sure)">
       <input type="checkbox" id="probable" ${state.probable ? "checked" : ""}> include probable matches</label>`;
   if (data.camera_label) html += `<span class="fchip" title="Camera filter">📷 ${esc(data.camera_label)}

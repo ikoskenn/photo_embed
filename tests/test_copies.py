@@ -173,3 +173,25 @@ def test_copies_list_missing_last_and_not_removed_folders(tmp_path):
     got = [(c["root"], bool(c["missing"])) for c in store.copies(ids["a"])]
     assert got == [("c", False), ("b", True)]
     assert "duplicates" not in store.photo(ids["a"])
+
+
+def test_picked_person_with_probable_matches(lib):
+    """Picking a person (as the profile's links do) with "Include probable matches" also finds the
+    photos they are probably in, marked with "?"."""
+    from photo_embed import faces
+    from photo_embed.facets import Refine
+
+    store, ids, backup, _ = lib
+    store.update_root(backup.id, backup=True)
+    v = np.eye(512, dtype=np.float32)[0]
+    (named,) = store.put_faces("h-a", faces.MODEL, [((0.1, 0.1, 0.3, 0.4), 0.9, v)])
+    store.put_faces("h-c", faces.MODEL, [((0.1, 0.1, 0.3, 0.4), 0.9, v)])   # unnamed, the same face
+    anna = store.person_id("Anna")
+    store.label_faces([named], "named", anna)
+    store.commit()
+    picked = Refine(people=[anna])
+    assert [h.image_id for h in run_search(store, FakeEmbedder(), "", 10, refine=picked).hits] == [ids["a"]]
+    res = run_search(store, FakeEmbedder(), "", 10, refine=picked, probable=True)
+    assert sorted(h.image_id for h in res.hits) == sorted([ids["a"], ids["c"]])
+    why = {h.image_id: h.why for h in res.hits}
+    assert "Anna?" in str(why[ids["c"]]) and "Anna?" not in str(why[ids["a"]])

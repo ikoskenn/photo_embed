@@ -240,21 +240,42 @@ class _Conditions:
         raise ValueError(f"unknown condition {type(c).__name__}")
 
 
+def _probable_rows(store: Store, meta: list, person_ids: list[int]) -> dict[int, np.ndarray]:
+    """Rows (of `meta`) of the photos these people are probably in, not named yet."""
+    if not person_ids:
+        return {}
+    from .people import probable
+
+    by_person = probable(store).by_person
+    wanted = {h for pid in person_ids for h in by_person.get(pid, ())}
+    if not wanted:
+        return {}
+    row_of = {m[0]: i for i, m in enumerate(meta)}
+    rows_of_hash: dict[str, list[int]] = {}
+    for iid, h in store.conn.execute("SELECT id, content_hash FROM images WHERE content_hash IS NOT NULL"):
+        if h in wanted and iid in row_of:
+            rows_of_hash.setdefault(h, []).append(row_of[iid])
+    return {pid: np.array([r for h in by_person.get(pid, ()) for r in rows_of_hash.get(h, ())], dtype=np.int64)
+            for pid in person_ids}
+
+
 MAX_HINTS = 4
 _HINT_ORDER = ("person", "text", "tag", "folder", "place", "visual")
 
 
 def _add_hints(store: Store, q: Query, hits: list[Hit], code_alternatives: list[list[list[str]]],
-               visual: list[str], alt_scores: np.ndarray | None, row_of: dict, near: bool) -> None:
+               visual: list[str], alt_scores: np.ndarray | None, row_of: dict, near: bool,
+               picked: tuple = (), probable: bool = False) -> None:
     """Fill `Hit.why`: what in each photo matched the query."""
     if not hits:
         return
     texts = store.match_texts([h.image_id for h in hits])
     negated = {id(x) for n in walk(q.where) if isinstance(n, Not) for x in walk(n.item)}
     wanted = [pid for c in walk(q.where) if isinstance(c, Person) and id(c) not in negated for pid in c.person_ids]
+    wanted += [pid for pid in picked if pid not in wanted]          # picked in the filter
     people = store.people_in_images([h.image_id for h in hits]) if wanted else {}
     maybe: dict[int, list[tuple[int, str]]] = {}   # image id -> people it probably shows (not named yet)
-    if wanted and any(isinstance(c, Person) and c.probable for c in walk(q.where)):
+    if wanted and (any(isinstance(c, Person) and c.probable for c in walk(q.where)) or picked and probable):
         from .people import probable
 
         guess = probable(store).by_hash
@@ -334,11 +355,12 @@ def run_search(store: Store, embedder, query: str, k: int, *, lang: str | None =
                probable: bool = False, refine: Refine | None = None, unlocated: bool = False) -> SearchResult:
     q = interpret(query, store, lang=lang, text_only=text_only, use_dates=use_dates, today=today, probable=probable,
                   unlocated=unlocated)
-    return execute(store, embedder, q, k, template=template, refine=refine)
+    return execute(store, embedder, q, k, template=template, refine=refine, probable=probable)
 
 
 def execute(store: Store, embedder, q: Query, k: int, *, template: str | None = None,
-            refine: Refine | None = None) -> SearchResult:
+            refine: Refine | None = None, probable: bool = False) -> SearchResult:
+    """`probable`: people picked in `refine` also count where they are probably (not named yet)."""
     mat, meta, taken = store.visible(embedder.key)
     aliases = store.copy_aliases(embedder.key)
     result = SearchResult(hits=[], query=q, refine=refine or None)
@@ -411,7 +433,7 @@ def execute(store: Store, embedder, q: Query, k: int, *, template: str | None = 
     finf = facets.info(store, meta)
     pt = themes.compute(store, embedder)
     if refine:  # picked from the facets
-        picked = facets.mask(refine, finf, taken)
+        picked = facets.mask(refine, finf, taken, _probable_rows(store, meta, refine.people) if probable else None)
         if refine.themes:
             picked &= themes.mask(pt, refine.themes, len(meta))
         sure &= picked
@@ -528,7 +550,7 @@ def execute(store: Store, embedder, q: Query, k: int, *, template: str | None = 
                 notes.append(f"{res.removed} photo(s) {what} {label} left out")
         result.hits = hits
         _add_hints(store, q, hits + result.hidden, alternatives, visual, alt_scores, row_of,
-                   result.near is not None)
+                   result.near is not None, tuple(refine.people) if refine else (), probable)
         result.note = "; ".join(notes) or None
         return result
 

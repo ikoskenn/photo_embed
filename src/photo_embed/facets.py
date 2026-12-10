@@ -128,11 +128,15 @@ def info(store, meta: list[tuple]) -> Info:
     return out
 
 
-def mask(refine: Refine, inf: Info, taken: np.ndarray) -> np.ndarray:
+def mask(refine: Refine, inf: Info, taken: np.ndarray, probably: dict | None = None) -> np.ndarray:
+    """The photos passing what was picked. `probably`: person id -> rows where they are probably (not
+    named yet), counted for the picked people too ("Include probable matches")."""
     m = np.ones(len(taken), dtype=bool)
     for pid in refine.people:
         has = np.zeros(len(taken), dtype=bool)
         has[inf.people.get(pid, np.zeros(0, dtype=np.int64))] = True
+        if probably and pid in probably:
+            has[probably[pid]] = True
         m &= has
     for g in refine.groups:
         m &= group_rows(inf, g, len(taken), refine.people)
