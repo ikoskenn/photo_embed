@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import html
 import io
+import re
 from pathlib import Path
 
 from PIL import Image, ImageFile, ImageOps
@@ -44,7 +46,7 @@ def _taken_at(img: Image.Image) -> str | None:
 
 # ---- camera metadata & GPS ------------------------------------------------------
 
-META_VERSION = 1  # bump when read_meta extracts more, to re-read existing photos
+META_VERSION = 2  # bump when read_meta extracts more, to re-read existing photos (2: captions)
 GPS_IFD = 0x8825
 MAKE, MODEL = 0x010F, 0x0110
 EXPOSURE_TIME, F_NUMBER, ISO, FOCAL_LENGTH = 0x829A, 0x829D, 0x8827, 0x920A
@@ -120,14 +122,137 @@ def _gps(exif) -> tuple[float, float, float | None] | None:
     return round(lat, 6), round(lon, 6), round(alt, 1) if alt is not None else None
 
 
+# ---- captions stored in the file -----------------------------------------------------------
+
+IMAGE_DESCRIPTION, XP_TITLE, XP_COMMENT, USER_COMMENT = 0x010E, 0x9C9B, 0x9C9C, 0x9286
+CAPTION_MAX = 2000
+# what cameras and phones write by themselves (compared in lower case, spaces collapsed)
+_FILLER = {"olympus digital camera", "sony dsc", "digital camera", "default", "exif_jpeg_picture",
+           "exif jpeg picture", "image", "picture", "photo", "untitled", "no title", "none", "description",
+           "samsung", "dcim", "user comments", "screenshot", "lg", "huawei", "kodak", "minolta dsc",
+           "konica minolta digital camera", "camera", "hdr", "panorama", "processed with vsco", "vivo"}
+_FILLER_START = ("created with", "processed with", "edited with", "lead technologies", "metadata-start",
+                 "copyright", "(c)", "©", "<kenox", "<digimax", "jkjk", "dcim/", "dcim\\")   # dcim: a camera's folder
+
+
+def _decode_text(v) -> str | None:
+    """Text from an EXIF/IPTC value: str, bytes (UTF-8, else Latin-1) or Windows' UTF-16 bytes."""
+    if isinstance(v, (tuple, list)):   # XP* tags: UTF-16LE as a sequence of byte values
+        try:
+            v = bytes(v)
+        except (TypeError, ValueError):
+            return None
+        return _text(v.decode("utf-16-le", "ignore"))
+    if isinstance(v, bytes):
+        try:
+            v = v.decode("utf-8")
+        except UnicodeDecodeError:
+            v = v.decode("latin-1")
+    return _text(v)
+
+
+def _user_comment(v) -> str | None:
+    """EXIF UserComment: an 8-byte charset prefix, then text; cameras fill it with zeros, spaces or
+    their own binary data."""
+    if not isinstance(v, bytes):
+        return _text(v)
+    head, body = v[:8], v[8:]
+    if head == b"ASCII\0\0\0":
+        return _decode_text(body)
+    if head == b"UNICODE\0":
+        for enc in ("utf-16-be", "utf-16-le"):   # the byte order follows the file's, so try both
+            t = body.decode(enc, "ignore")
+            if t and sum(c.isprintable() for c in t) >= 0.95 * len(t):
+                return _text(t)
+        return None
+    return None   # undefined or JIS: no way to tell text from binary
+
+
+def is_caption(text: str | None) -> bool:
+    """A person's words, not filler a camera wrote or binary data."""
+    if not text:
+        return False
+    low = " ".join(text.lower().split())
+    if low in _FILLER or low.startswith(_FILLER_START):
+        return False
+    chars = [c for c in text if not c.isspace()]
+    alnum = sum(c.isalnum() for c in chars)
+    if alnum < 3 or alnum < 0.6 * len(chars):
+        return False
+    if any(not c.isprintable() for c in text):
+        return False
+    if re.fullmatch(r"(img|dsc[nf]?|pict?|dcp|cimg|sam|wp|pxl|p|_?mg)[_-]?\d[\d_-]*(\.\w{2,4})?", low):
+        return False   # a camera's file name: "DSC_0042", "IMG_1234.JPG"
+    return True
+
+
+def _xmp_description(img: Image.Image) -> str | None:
+    raw = img.info.get("xmp")
+    if not raw:
+        return None
+    if isinstance(raw, bytes):
+        raw = raw.decode("utf-8", "ignore")
+    m = re.search(r"<dc:description>\s*<rdf:Alt>(.*?)</rdf:Alt>", raw, re.S)
+    if not m:
+        return None
+    items = re.findall(r"<rdf:li([^>]*)>(.*?)</rdf:li>", m.group(1), re.S)
+    pick = next((t for a, t in items if "x-default" in a), items[0][1] if items else None)
+    return _text(html.unescape(pick)) if pick else None
+
+
+def _iptc_caption(img: Image.Image) -> str | None:
+    try:
+        from PIL import IptcImagePlugin
+
+        info = IptcImagePlugin.getiptcinfo(img) or {}
+    except Exception:
+        return None
+    v = info.get((2, 120))
+    if isinstance(v, list):
+        v = v[0] if v else None
+    return _decode_text(v)
+
+
+def read_caption(img: Image.Image, exif=None) -> str | None:
+    """A caption stored in the file by a photo program, or None. Looked for where programs keep it:
+    XMP description (Lightroom, digiKam, Apple Photos), IPTC caption (Photoshop, newspapers), EXIF
+    ImageDescription, Windows' title and comment, and EXIF UserComment when it holds text."""
+    if exif is None:
+        try:
+            exif = img.getexif()
+        except Exception:
+            exif = {}
+    try:
+        sub = exif.get_ifd(EXIF_IFD) if exif else {}
+    except Exception:
+        sub = {}
+    candidates = (
+        lambda: _xmp_description(img),
+        lambda: _iptc_caption(img),
+        lambda: _decode_text(exif.get(IMAGE_DESCRIPTION)) if exif else None,
+        lambda: _decode_text(exif.get(XP_COMMENT)) if exif else None,
+        lambda: _decode_text(exif.get(XP_TITLE)) if exif else None,
+        lambda: _user_comment(sub.get(USER_COMMENT)),
+    )
+    for get in candidates:
+        try:
+            text = get()
+        except Exception:
+            continue
+        if is_caption(text):
+            return text[:CAPTION_MAX]
+    return None
+
+
 def read_meta(img: Image.Image) -> dict:
-    """GPS position, camera, lens and exposure settings (missing values are None)."""
+    """GPS position, camera, lens, exposure settings and a caption (missing values are None)."""
     meta = dict(lat=None, lon=None, alt=None, camera=None, lens=None, focal_mm=None, fnumber=None,
-                exposure_s=None, iso=None)
+                exposure_s=None, iso=None, file_caption=None)
     try:
         exif = img.getexif()
     except Exception:
-        return meta
+        exif = None
+    meta["file_caption"] = read_caption(img, exif)
     if not exif:
         return meta
     gps = _gps(exif)

@@ -352,6 +352,12 @@ search> ocr: /nas/shared/photo/some/IMG_1234.jpg
   camera name in a photo's details to see all its photos.
   Photos indexed before this existed are read in a quick background pass
   (headers only), or with `photo-embed meta`, which also lists your cameras.
+- **Captions in the files**: a caption a photo program stored in the file (XMP
+  description from Lightroom, digiKam or Apple Photos; IPTC caption; EXIF
+  ImageDescription; Windows' title and comment; EXIF UserComment when it holds
+  text) is shown in the photo view as "Caption in the file" and is searchable
+  like your own captions. Filler cameras write by themselves ("OLYMPUS DIGITAL
+  CAMERA", file names, binary data) is left out. Files are only read.
 - **Folder names** are searchable: words that appear in a photo's folder path
   (`EM Turkki`, `Spinnaker`) put those photos first, the rest follow by similarity.
 - **Places**: a place name in the query ("veneretki Inkoossa", "boats near Lohja",

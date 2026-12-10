@@ -27,7 +27,7 @@ import numpy as np
 
 from .library import nfc, resolve_path
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 PURGE_DAYS = 30  # removed roots keep their index data this long (restorable)
 
 SCHEMA = """
@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS images (
     fnumber       REAL,
     exposure_s    REAL,
     iso           INTEGER,
+    file_caption  TEXT,                   -- a caption stored in the file by a photo program (read only)
     meta_version  INTEGER,                -- images.META_VERSION that filled the columns above (NULL: not yet)
     place         TEXT,                   -- "Hanko, Uusimaa, Finland" (from lat/lon, offline)
     place_names   TEXT,                   -- searchable place names in several languages
@@ -273,7 +274,7 @@ _GUESSES: dict[str, tuple] = {}  # db path -> (generation, guesses)
 SOFT_EXTRA = 2   # a number in a query also matches one up to this many digits longer ("30587" ~ "030587")
 _NUMBERS: dict[str, tuple] = {}  # db path -> (text version, numbers in the text)
 
-META_COLS = ("lat", "lon", "alt", "camera", "lens", "focal_mm", "fnumber", "exposure_s", "iso")
+META_COLS = ("lat", "lon", "alt", "camera", "lens", "focal_mm", "fnumber", "exposure_s", "iso", "file_caption")
 _LIVE = "root_id IN (SELECT id FROM roots WHERE removed_at IS NULL)"
 _ROOT_COLS = ("id, name, path, kind, status, status_detail, last_scan_at, last_scan_files, "
               "paused, skip_dirs, removed_at, backup")
@@ -385,6 +386,10 @@ class Store:
             self.conn.execute(
                 "CREATE VIRTUAL TABLE text_fts USING fts5(image_id UNINDEXED, ocr, notes, path, place)")
             self.rebuild_text()
+        if version < 9:
+            # v9: captions stored in the files (read with the other metadata: META_VERSION 2)
+            if "file_caption" not in [r[1] for r in self.conn.execute("PRAGMA table_info(images)")]:
+                self.conn.execute("ALTER TABLE images ADD COLUMN file_caption TEXT")
         self.conn.execute("UPDATE meta SET value = ? WHERE key = 'schema_version'", (str(SCHEMA_VERSION),))
         self._dirty = True
         self.commit()
@@ -657,6 +662,8 @@ class Store:
         m = meta or {}
         meta_vals = [m.get(k) for k in META_COLS] + [META_VERSION if meta is not None else None]
         prev = self.image_state(root_id, rel_path)
+        prev_caption = self.conn.execute("SELECT file_caption FROM images WHERE id = ?",
+                                         (prev.id,)).fetchone()[0] if prev else None
         if prev and prev.content_hash and prev.content_hash != content_hash:
             # The file's image content changed: derived data is stale.
             self.conn.execute("DELETE FROM embeddings WHERE image_id = ?", (prev.id,))
@@ -665,8 +672,9 @@ class Store:
         (image_id,) = self.conn.execute(
             """INSERT INTO images (root_id, rel_path, size, mtime, content_hash, width, height,
                                    taken_at, date_source, thumb, indexed_at,
-                                   lat, lon, alt, camera, lens, focal_mm, fnumber, exposure_s, iso, meta_version)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                   lat, lon, alt, camera, lens, focal_mm, fnumber, exposure_s, iso, file_caption,
+                                   meta_version)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                ON CONFLICT(root_id, rel_path) DO UPDATE SET
                  size = excluded.size, mtime = excluded.mtime, content_hash = excluded.content_hash,
                  width = COALESCE(excluded.width, width), height = COALESCE(excluded.height, height),
@@ -683,6 +691,7 @@ class Store:
                  fnumber = IIF(excluded.meta_version IS NULL, fnumber, excluded.fnumber),
                  exposure_s = IIF(excluded.meta_version IS NULL, exposure_s, excluded.exposure_s),
                  iso = IIF(excluded.meta_version IS NULL, iso, excluded.iso),
+                 file_caption = IIF(excluded.meta_version IS NULL, file_caption, excluded.file_caption),
                  meta_version = excluded.meta_version,
                  place_version = IIF(excluded.meta_version IS NULL OR excluded.lat IS NOT lat
                                      OR excluded.lon IS NOT lon, NULL, place_version)
@@ -692,6 +701,8 @@ class Store:
         ).fetchone()
         if prev is None or prev.content_hash != content_hash:
             self.refresh_text(image_id)  # annotations of this content now apply here
+        elif meta is not None and prev_caption != m.get("file_caption"):
+            self.refresh_text_for_hash(content_hash)
         return image_id
 
     def has_embedding(self, image_id: int, model: str) -> bool:
@@ -762,6 +773,9 @@ class Store:
         cap = self.conn.execute("SELECT text FROM captions WHERE content_hash = ?", (content_hash,)).fetchone()
         if cap:
             parts.append(cap[0])
+        parts += [c for (c,) in self.conn.execute(   # captions in the files (copies may differ)
+            "SELECT DISTINCT file_caption FROM images WHERE content_hash = ? AND file_caption IS NOT NULL",
+            (content_hash,))]
         return " ".join(normalize(p) for p in parts).strip()
 
     def refresh_text(self, image_id: int) -> None:
@@ -1495,7 +1509,8 @@ class Store:
         row = self.conn.execute(
             """SELECT i.id, r.name, r.path, r.status, i.rel_path, i.size, i.mtime, i.content_hash,
                       i.width, i.height, i.taken_at, i.thumb, i.missing_since, i.date_source,
-                      i.lat, i.lon, i.alt, i.camera, i.lens, i.focal_mm, i.fnumber, i.exposure_s, i.iso, i.place
+                      i.lat, i.lon, i.alt, i.camera, i.lens, i.focal_mm, i.fnumber, i.exposure_s, i.iso,
+                      i.file_caption, i.place
                FROM images i JOIN roots r ON r.id = i.root_id WHERE i.id = ?""", (image_id,)).fetchone()
         if not row:
             return None
@@ -1540,12 +1555,15 @@ class Store:
     def put_meta(self, image_id: int, meta: dict | None, version: int) -> None:
         """Store metadata read from the file (None: unreadable; marked done so it isn't retried forever)."""
         m = meta or {}
-        old = self.conn.execute("SELECT lat, lon FROM images WHERE id = ?", (image_id,)).fetchone()
+        old = self.conn.execute("SELECT lat, lon, file_caption, content_hash FROM images WHERE id = ?",
+                                (image_id,)).fetchone()
         moved = old is None or (old[0], old[1]) != (m.get("lat"), m.get("lon"))
         self.conn.execute(
             f"""UPDATE images SET {", ".join(f"{c} = ?" for c in META_COLS)}, meta_version = ?
                 {", place_version = NULL" if moved else ""} WHERE id = ?""",
             (*[m.get(c) for c in META_COLS], version, image_id))
+        if old is not None and old[2] != m.get("file_caption") and old[3]:
+            self.refresh_text_for_hash(old[3])   # searchable
 
     def images_needing_place(self, limit: int, version: int) -> list[tuple[int, float, float]]:
         return self.conn.execute(
@@ -1595,6 +1613,8 @@ class Store:
                 GROUP BY camera ORDER BY 2 DESC""").fetchall()
 
     def stats(self) -> dict:
+        from .images import META_VERSION
+
         q = lambda sql: self.conn.execute(sql).fetchall()  # noqa: E731
         return {
             "images": q(f"SELECT COUNT(*) FROM images WHERE missing_since IS NULL AND {_LIVE}")[0][0],
@@ -1606,7 +1626,8 @@ class Store:
                          f"AND {_LIVE}")[0][0],
             "with_gps": q(f"SELECT COUNT(*) FROM images WHERE lat IS NOT NULL AND missing_since IS NULL "
                           f"AND {_LIVE}")[0][0],
-            "meta_pending": q(f"SELECT COUNT(*) FROM images WHERE meta_version IS NULL AND missing_since IS NULL "
+            "meta_pending": q(f"SELECT COUNT(*) FROM images WHERE (meta_version IS NULL OR meta_version < {META_VERSION}) "
+                              f"AND missing_since IS NULL "
                               f"AND content_hash IS NOT NULL AND {_LIVE}")[0][0],
             "hashed": q("SELECT COUNT(*) FROM images WHERE content_hash IS NOT NULL")[0][0],
             "unique_content": q("SELECT COUNT(DISTINCT content_hash) FROM images")[0][0],

@@ -142,7 +142,10 @@ def context(store, image_id: int, ev=None, guesses: dict | None = None) -> Conte
         if names:
             c.event = " – ".join(dict.fromkeys(names))
     if chash:
-        c.caption = store.caption_for(chash)
+        c.caption = store.caption_for(chash) or store.conn.execute(   # else one written in the file
+            "SELECT file_caption FROM images WHERE content_hash = ? AND file_caption IS NOT NULL LIMIT 1",
+            (chash,)).fetchone()
+        c.caption = c.caption[0] if isinstance(c.caption, tuple) else c.caption
         c.tags = [t["value"] for t in store.tags_for(chash) if t.get("kind") == "keyword"][:8]
     return c
 
