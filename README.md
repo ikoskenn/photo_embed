@@ -399,6 +399,9 @@ search> ocr: /nas/shared/photo/some/IMG_1234.jpg
   CAMERA", file names, binary data) is left out. Files are only read.
 - **Folder names** are searchable: words that appear in a photo's folder path
   (`EM Turkki`, `Spinnaker`) put those photos first, the rest follow by similarity.
+  Place and tag names work the same way. A word typed in lowercase that isn't
+  known as a place name doesn't match place names, only folders and tags:
+  "boats hanko" (also a pitchfork) doesn't match the town; "boats Hanko" does.
 - **Places**: a place name in the query ("veneretki Inkoossa", "boats near Lohja",
   "in Paris") keeps photos taken close by (GPS), within the smallest of 10, 20, 30,
   50, 75, 100, 150, 200 km that finds photos. Each result shows its distance, the

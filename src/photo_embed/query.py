@@ -9,7 +9,9 @@ search runs only from a Query. It has three parts:
 - `visual`: what to rank by (embedding similarity), in English; with
   `alternatives` ("sunset boats" / "sunset ships"), the best-matching one counts;
 - `where`: hard conditions, a tree of all / any / not over condition types;
-- `boost`: words that put photos with them in folder, place or tag names first.
+- `boost`: words that put photos with them in folder, place or tag names first;
+  `not_places` lists those typed as ordinary words (lowercase, not a known place
+  name: "kids in a box"), which match folder and tag names but not place names.
 
 `forms` maps a query word to other words in folder, place and tag names that
 are forms of it ("ESPOOSSA": ["ESPOO", "ESPOON"]; found with morph.py). Name
@@ -161,6 +163,8 @@ class Query:
     where: All = field(default_factory=All)
     boost: list[str] = field(default_factory=list)
     forms: dict[str, list[str]] = field(default_factory=dict)  # word -> other forms of it in names
+    # boost words typed as ordinary words ("a box"): they match folder and tag names, not place names
+    not_places: list[str] = field(default_factory=list)
     lang: str = "en"             # the language the query was typed in (en | fi | sv)
     order: str = "relevance"     # relevance | date
     ignored: list[Ignored] = field(default_factory=list)  # parts of the query that were not used
@@ -229,6 +233,7 @@ def to_json(q: Query) -> dict:
         "where": cond_to_json(q.where),
         "boost": q.boost,
         "forms": q.forms,
+        "not_places": q.not_places,
         "lang": q.lang,
         "order": q.order,
         "ignored": [vars(i) for i in q.ignored],
@@ -251,5 +256,6 @@ def from_json(data: dict) -> Query:
     return Query(visual=Visual(**visual) if visual else None, where=where,
                  boost=[str(w) for w in data.get("boost", [])], order=order,
                  forms={str(w): [str(f) for f in fs] for w, fs in forms.items()},
+                 not_places=[str(w) for w in data.get("not_places", [])],
                  lang=str(data.get("lang", "en")),
                  ignored=[Ignored(**i) for i in data.get("ignored", [])])

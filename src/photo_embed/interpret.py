@@ -43,7 +43,7 @@ from datetime import date
 from . import morph
 from .dates import parse as parse_dates
 from .lang import detect as detect_language
-from .places import find_place
+from .places import find_place, may_be_place
 from .negation import OR_WORDS, split_negations
 from .ocr import normalize
 from .query import All, Any, Camera, Cond, Date, Ignored, LooksLike, Name, Near, Not, Person, Query, Text, Visual
@@ -171,6 +171,16 @@ def split_codes(query: str) -> tuple[list[str], list[str]]:
     required += [t for t in words if any(c.isdigit() for c in t)]
     optional = [t for t in words if not any(c.isdigit() for c in t) and len(t) >= 2]
     return _dedupe(required), _dedupe(optional)
+
+
+def not_places(text: str, words: list[str]) -> list[str]:
+    """The boost words that were typed only as ordinary words (see places.may_be_place)."""
+    typed: dict[str, bool] = {}  # word -> typed somewhere as a possible place name
+    for tok in QUOTED.sub(" ", text).split():
+        tok = tok.strip(",.;:!?()")
+        for w in normalize(tok).split():
+            typed[w] = typed.get(w, False) or may_be_place(tok)
+    return [w for w in words if w in typed and not typed[w]]
 
 
 def has_name(store, words: list[str], forms: dict[str, list[str]] | None = None) -> bool:
@@ -315,6 +325,7 @@ def interpret(text: str, store=None, *, lang: str | None = None, text_only: bool
             optional += [w for w in words if w not in optional] if codes else []
         items.append(Any(items=alternatives, source=source))
     q.boost = optional
+    q.not_places = not_places(rest, optional)
     q.forms.update(word_forms(index, optional))
     if store is not None and required and store.sail_codes_enabled():  # a country code as OCR reads it ("NIFFIN")
         for w in optional:

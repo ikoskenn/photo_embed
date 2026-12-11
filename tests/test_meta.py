@@ -128,6 +128,10 @@ def test_backfill_places_and_search(tmp_path, geo):
     assert [(h.image_id, h.located) for h in res.hits] == [(ids["nogps"], "unknown"), (ids["hanko"], "gps")]
     assert res.hits[0].score == pytest.approx(1 - 0.01) and "ranked a little lower" in res.note
     assert [h.image_id for h in run_search(store, emb, "Hangö", 3, unlocated=True).hits] == [ids["hanko"], ids["nogps"]]
+    # lowercase "hanko" is also an ordinary word (a pitchfork): it doesn't match the place name
+    res = run_search(store, emb, "boats hanko", 3)
+    assert "HANKO" in res.query.not_places and res.mode != "boosted"
+    assert all(w["kind"] != "place" for h in res.hits for w in h.why)
 
     # a camera time close to a photo with GPS places it there; a date from the file name does not
     from photo_embed import store as store_mod

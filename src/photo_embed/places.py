@@ -71,6 +71,17 @@ def _candidates(word: str, first_word_alone: bool, after_preposition: bool,
     return None
 
 
+def may_be_place(word: str) -> bool:
+    """Could this word, as typed, name a place? Capitalised ("Hanko"), or lowercase but known
+    only as a name ("inkoossa"). A lowercase word that is also ordinary ("hanko", a pitchfork)
+    or unknown ("box") is not."""
+    if word[:1].isupper():
+        return True
+    analyzer = voikko()
+    analyses = analyzer.analyses(word) if analyzer is not None else []
+    return bool(analyses) and all(cls in _PROPER for cls, _ in analyses)
+
+
 def _clean(tok: str) -> str:
     return tok.strip(",.;:!?()")
 

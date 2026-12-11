@@ -145,3 +145,13 @@ def test_auto_language_and_single_words():
     q = interpret("paraati", lang="fi", translate=translate)
     assert q.visual == Visual("parade", "paraati") and q.lang == "fi"
     assert to_json(interpret("paraati", lang="fi", translate=translate))["lang"] == "fi"
+
+
+def test_ordinary_words_are_not_place_names():
+    from photo_embed.interpret import not_places
+
+    words = ["BOATS", "HANKO"]
+    assert not_places("boats hanko", words) == ["BOATS", "HANKO"]
+    assert not_places("boats Hanko", words) == ["BOATS"]           # capitalised: may be the place
+    assert not_places("hanko in Hanko", ["HANKO"]) == []           # typed both ways: the capital wins
+    assert not_places('boats "hanko"', ["BOATS"]) == ["BOATS"]     # quoted text is a code, not a word

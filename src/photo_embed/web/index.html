@@ -401,6 +401,9 @@ function renderExplain(q) {
   ];
   if (q.boost.length) rows.push(`<div><span class="k">First, photos with these words in folder, place or tag names:</span>
     ${q.boost.map(w => esc(w.toLowerCase())).join(", ")}</div>`);
+  const ordinary = (q.not_places || []).filter(w => q.boost.includes(w) && w.length >= 3);
+  if (ordinary.length) rows.push(`<div><span class="k">Not as place names (typed in lowercase; capitalise to mean a place):</span>
+    ${ordinary.map(w => esc(w.toLowerCase())).join(", ")}</div>`);
   const forms = Object.entries(q.forms || {});
   if (forms.length) rows.push(`<div><span class="k">Word forms also matched in names:</span>
     ${forms.map(([w, fs]) => `${esc(w.toLowerCase())} → ${fs.map(f => esc(f.toLowerCase())).join(", ")}`).join("; ")}</div>`);

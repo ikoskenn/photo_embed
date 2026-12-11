@@ -310,6 +310,8 @@ def _add_hints(store: Store, q: Query, hits: list[Hit], code_alternatives: list[
         for w in words:
             forms = {w, *q.forms.get(w, [])}
             for kind, have in (("tag", notes_t), ("folder", folder_t), ("place", place_t)):
+                if kind == "place" and w in q.not_places:
+                    continue
                 if forms & have:
                     add(kind, sorted(forms & have))
                     break
@@ -612,12 +614,12 @@ def execute(store: Store, embedder, q: Query, k: int, *, template: str | None = 
     if words and scores is not None and not required:
         matched: set[str] = set()
         every = set().union(*(forms(w) for w in words))
-        for image_id, (tags, folders) in store.word_matches(sorted(every)).items():
+        for image_id, (tags, folders, places) in store.name_matches(sorted(every)).items():
             i = row_of.get(image_id)
             if i is None or not allowed[i]:
                 continue
-            toks = set(tags.split()) | set(folders.split())
-            found = [w for w in words if forms(w) & toks]
+            toks, place_toks = set(tags.split()) | set(folders.split()), set(places.split())
+            found = [w for w in words if forms(w) & (toks if w in q.not_places else toks | place_toks)]
             if found:
                 matched.update(found)
                 text = _snippet(tags, every) if every & set(tags.split()) else None

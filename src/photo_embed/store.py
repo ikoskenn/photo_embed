@@ -906,15 +906,19 @@ class Store:
     def word_matches(self, words: list[str]) -> dict[int, tuple[str, str]]:
         """image_id -> (notes, folders + place names) for images whose tags/caption, folder names or
         place names contain ANY word. (OCR text is excluded here: it is too noisy to match ordinary words.)"""
+        return {i: (n, f"{p} {pl}") for i, (n, p, pl) in self.name_matches(words).items()}
+
+    def name_matches(self, words: list[str]) -> dict[int, tuple[str, str, str]]:
+        """As word_matches, with folder and place names apart: image_id -> (notes, folders, places)."""
         if not words:
             return {}
         query = "{notes path place} : (" + self._fts_terms(words, "OR") + ")"
         rows = self.conn.execute(
-            """SELECT f.image_id, f.notes, f.path || ' ' || f.place FROM text_fts f
+            """SELECT f.image_id, f.notes, f.path, f.place FROM text_fts f
                JOIN images i ON i.id = f.image_id
                JOIN roots r ON r.id = i.root_id
                WHERE text_fts MATCH ? AND i.missing_since IS NULL AND r.removed_at IS NULL""", (query,)).fetchall()
-        return {int(i): (n or "", p or "") for i, n, p in rows}
+        return {int(i): (n or "", p or "", pl or "") for i, n, p, pl in rows}
 
     def name_vocabulary(self) -> set[str]:
         """Every word in folder, place and tag names (normalised; letters only)."""
