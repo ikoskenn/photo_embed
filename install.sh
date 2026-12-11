@@ -66,7 +66,13 @@ TOOL_DIR="$(uv tool dir)/photo-embed"
 running() { command -v pgrep >/dev/null 2>&1 && pgrep -f "$TOOL_DIR/" >/dev/null 2>&1; }
 if [ -d "$TOOL_DIR" ] && running; then
     say "Stopping the running photo-embed to update it"
-    "$(uv tool dir --bin)/photo-embed" service uninstall >/dev/null 2>&1 || true   # else it is restarted
+    # stop the service so it isn't restarted, but keep its file: the new install reads its settings
+    # (address, password, rescan interval) from there
+    if [ "$(uname -s)" = "Darwin" ]; then
+        launchctl bootout "gui/$(id -u)/local.photo-embed.server" >/dev/null 2>&1 || true
+    elif command -v systemctl >/dev/null 2>&1; then
+        systemctl --user stop photo-embed.service >/dev/null 2>&1 || true
+    fi
     pkill -f "$TOOL_DIR/" 2>/dev/null || true
     i=0
     while running && [ $i -lt 30 ]; do sleep 1; i=$((i + 1)); done
