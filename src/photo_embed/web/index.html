@@ -3,6 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="photo-embed">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#20201e" media="(prefers-color-scheme: dark)">
 <title>photo-embed</title>
 <style>
   :root {
@@ -178,9 +186,31 @@
   .browser .foot .sub { flex: 1; }
   #checkMsg { font-size: 13px; margin-top: 6px; min-height: 18px; }
   .formbtns { display: flex; gap: 8px; margin-top: 14px; }
-  @media (max-width: 700px) {
-    #detail.open { flex-direction: column; } #detail aside { width: 100%; max-width: none; max-height: 45vh; }
+  @media (max-width: 700px) {   /* phones: two-row header, dense grid, photo view that scrolls to its details */
+    header { flex-wrap: wrap; gap: 6px; padding: 8px 10px; }
     header h1 { display: none; }
+    #q { order: 1; flex: 1 1 calc(100% - 84px); min-width: 0; font-size: 16px; }   /* 16px: iOS doesn't zoom in */
+    #go { order: 2; flex: none; width: 76px; }
+    header > :not(#q):not(#go) { order: 3; }
+    header select, header button { padding: 5px 9px; font-size: 13px; }
+    #statusPill { flex: 1 1 0; min-width: 0; justify-content: flex-end; font-size: 12px; }
+    #statusText { overflow: hidden; text-overflow: ellipsis; }
+    #statusPanel { top: 96px; right: 8px; max-width: calc(100vw - 16px); }
+    main { padding: 10px 8px 40px; }
+    .grid { grid-template-columns: repeat(3, 1fr); gap: 3px; }
+    .card { border: none; border-radius: 3px; }
+    .card .meta { display: none; }
+    .fgroups { grid-template-columns: 1fr; }
+    #detail.open { display: block; overflow-y: auto; overscroll-behavior: contain; background: #000; }
+    #detail .stage { min-height: 30vh; padding: 52px 0 8px; }   /* as tall as the photo; room for ✕ above it */
+    #note { min-height: 0; }
+    #detail .stage img, #detail .pic { max-height: 75vh; max-height: 75svh; }
+    #detail aside { width: 100%; max-width: none; min-height: 25vh; }
+    #detail .close { position: fixed; }
+    #library .sheet { margin: 0; border-radius: 0; min-height: 100%; padding: 16px 14px; }
+  }
+  @media (hover: none) {   /* touch: swipe instead of arrows; face boxes show while the photo is touched */
+    #detail .nav { display: none; }
   }
 </style>
 </head>
@@ -247,7 +277,7 @@ const $ = (s) => document.querySelector(s);
 const noRefine = () => ({ people: [], groups: [], period: null, places: [], folders: [], events: [], themes: [] });
 // "include probable matches": on unless turned off; the choice is remembered
 const probableDefault = () => localStorage.getItem("probable") !== "0";
-const state = { refine: noRefine(), refineNames: {}, facetsOpen: localStorage.getItem("facets") !== "0", mode: null, query: "", lang: "auto", dates: true, probable: probableDefault(), unlocated: false, similarTo: null, k: 60, hits: [], hidden: [], hiddenTotal: 0, index: -1, near: null };
+const state = { refine: noRefine(), refineNames: {}, facetsOpen: localStorage.getItem("facets") ? localStorage.getItem("facets") !== "0" : !matchMedia("(max-width: 700px)").matches, mode: null, query: "", lang: "auto", dates: true, probable: probableDefault(), unlocated: false, similarTo: null, k: 60, hits: [], hidden: [], hiddenTotal: 0, index: -1, near: null };
 const shown = () => state.hits.concat(state.hidden);  // the detail view pages through both
 
 function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
@@ -650,6 +680,10 @@ $("#q").addEventListener("keydown", e => { if (e.key === "Enter") runSearch(); }
 async function openDetail(i) {
   state.index = i;
   const h = shown()[i];
+  if (!$("#detail").classList.contains("open")) {   // a history entry, so the phone's back gesture closes the photo
+    history.pushState({ ...(history.state || {}), detail: true }, "", location.href);
+    $("#detail").scrollTop = 0;
+  }
   $("#detail").classList.add("open");
   $("#big").src = `/thumbs/${h.id}`;           // instant low-res, then the preview
   const pre = new Image();
@@ -707,7 +741,7 @@ function renderSide(p, h = {}) {
       `<div class="sub" title="${esc(c.path)}">${esc(c.root)}/${esc(c.rel_path)}${c.backup ? " (backup)" : ""}${
         c.missing ? ` (missing from disk since ${esc(fmtTime(c.missing))})` : ""}</div>`).join("")}` : ""}`;
   $("#simBtn").onclick = () => runSimilar(p.id, p.name);
-  const browseEvent = id => { closeDetail(); $("#q").value = ""; state.refine = { ...noRefine(), events: [id] };
+  const browseEvent = id => { leaveDetail(); $("#q").value = ""; state.refine = { ...noRefine(), events: [id] };
                               state.k = 60; runSearch(true, true); };
   if ($("#openEvent")) $("#openEvent").onclick = e => { e.preventDefault(); browseEvent(p.event.id); };
   if ($("#openTrip")) $("#openTrip").onclick = e => { e.preventDefault(); browseEvent(p.event.trip.id); };
@@ -724,7 +758,7 @@ function renderSide(p, h = {}) {
   };
   loadFaces(p.id);
   if ($("#sameCamera")) $("#sameCamera").onclick = () => {
-    $("#q").value = `camera:"${p.camera}"`; closeDetail(); runSearch();
+    $("#q").value = `camera:"${p.camera}"`; leaveDetail(); runSearch();
   };
   $("#chips").onclick = async e => {
     const id = e.target.dataset && e.target.dataset.tag;
@@ -749,6 +783,14 @@ function renderSide(p, h = {}) {
   };
 }
 function closeDetail() {
+  if (history.state?.detail) { history.back(); return; }   // the photo view's history entry: popstate closes it
+  hideDetail();
+}
+function leaveDetail() {   // closed to go somewhere else: the new view's entry replaces the photo's
+  if (history.state?.detail) history.replaceState({ ...history.state, detail: false }, "", location.href);
+  hideDetail();
+}
+function hideDetail() {
   $("#detail").classList.remove("open"); state.index = -1; $("#big").removeAttribute("src"); $("#boxes").innerHTML = "";
 }
 
@@ -842,6 +884,18 @@ async function faceAction(e, imageId, faces) {
   loadFaces(imageId);
 }
 $("#close").onclick = closeDetail;
+{ // swipe between photos
+  let x0 = null, y0 = 0;
+  const stage = $("#detail .stage");
+  stage.addEventListener("touchstart", e => {
+    x0 = e.touches.length === 1 ? e.touches[0].clientX : null; y0 = e.touches[0].clientY; }, { passive: true });
+  stage.addEventListener("touchend", e => {
+    if (x0 === null || window.visualViewport?.scale > 1.05) return;   // zoomed in: the finger pans
+    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+    if (Math.abs(dx) > 50 && Math.abs(dx) > 2 * Math.abs(dy)) $(dx < 0 ? "#next" : "#prev").click();
+    x0 = null;
+  });
+}
 $("#prev").onclick = () => state.index > 0 && openDetail(state.index - 1);
 $("#next").onclick = () => state.index < shown().length - 1 && openDetail(state.index + 1);
 document.addEventListener("keydown", e => {
@@ -1201,7 +1255,10 @@ function fromHash() {
     showStart();
   }
 }
-window.addEventListener("popstate", fromHash);
+window.addEventListener("popstate", () => {
+  if ($("#detail").classList.contains("open")) { hideDetail(); return; }   // back: only closes the photo
+  fromHash();
+});
 fromHash();
 </script>
 </body>

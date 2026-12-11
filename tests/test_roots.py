@@ -365,3 +365,22 @@ def test_status_counts_follow_face_setting(client_factory, env):
     assert c.post("/api/faces", json={"enabled": True}, headers=H).status_code == 200
     f = c.get("/api/status").json()["faces"]
     assert f["enabled"] is True and "scanned" in f
+
+
+def test_home_screen_app_files(env):
+    """The manifest and icons are served without the password (the phone fetches them on its own), pages are not."""
+    import json
+
+    from starlette.testclient import TestClient
+
+    from photo_embed.server import ServerConfig, create_app
+
+    _, _, data, _ = env
+    app = create_app(ServerConfig(data_dir=data, model="m", pretrained="p", indexer=False, password="pw"))
+    c = TestClient(app, base_url="http://192.168.1.5:8765", client=("192.168.1.9", 5000))
+    r = c.get("/manifest.webmanifest")
+    assert r.status_code == 200 and json.loads(r.text)["display"] == "standalone"
+    assert c.get("/icon-192.png").headers["content-type"] == "image/png"
+    assert c.get("/").status_code == 401 and c.get("/people").status_code == 401
+    assert c.get("/", auth=("any", "pw")).status_code == 200
+    assert c.get("/people", auth=("any", "pw")).status_code == 200

@@ -3,6 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="photo-embed">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#20201e" media="(prefers-color-scheme: dark)">
 <title>People · photo-embed</title>
 <style>
   :root {
@@ -99,6 +107,18 @@
   #flip.open { display: flex; }
   #flip img { width: min(60vh, 80vw); height: min(60vh, 80vw); object-fit: cover; border-radius: 14px; }
   #flip .date { font-size: 20px; }
+  @media (max-width: 700px) {
+    header { position: static; padding: 8px 10px; gap: 6px 10px; }
+    header h1 { font-size: 15px; }
+    .counts { margin-left: 0; font-size: 12px; }
+    main { padding: 10px 8px 40px; }
+    .people { grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .person .n { padding: 4px 6px 0; font-size: 13px; } .person .c { padding: 0 6px 6px; font-size: 11px; }
+    .faces { grid-template-columns: repeat(3, 1fr); gap: 4px; }
+    .tl { grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .cards { grid-template-columns: 1fr; }
+    input[type=text] { min-width: 0; }
+  }
   kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
 </style>
 </head>
@@ -636,13 +656,14 @@ document.addEventListener("keydown", e => {
   }
 });
 
+const PHONE = matchMedia("(max-width: 700px)").matches;
 function route() {
   const m = location.hash.match(/^#person=(\d+)/);
   if (m) return showPerson(+m[1]);
   const sg = location.hash.match(/^#suggest=(\d+)/);
   if (sg) return showPersonSuggestions(+sg[1]);
   if (location.hash === "#suggestions") return showSuggestions();
-  if (location.hash === "#people") return showPeople();
+  if (location.hash === "#people" || !location.hash && PHONE) return showPeople();   // a phone: browse first
   if (location.hash === "#splits") return showSplits();
   st.offset = +(location.hash.match(/^#name=(\d+)/) || [0, 0])[1];
   return showNaming();

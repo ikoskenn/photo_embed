@@ -35,6 +35,9 @@ from . import version as _version
 VERSION = _version()   # read once: an update replaces the files under a running server
 
 WEB_DIR = Path(__file__).parent / "web"
+# for adding the page to a phone's home screen; nothing private in them, so served without the password
+APP_FILES = {"manifest.webmanifest": "application/manifest+json", "icon-192.png": "image/png",
+             "icon-512.png": "image/png", "apple-touch-icon.png": "image/png"}
 
 
 @dataclass
@@ -192,7 +195,7 @@ def create_app(cfg: ServerConfig) -> FastAPI:
                     ok = secrets.compare_digest(pw, expected)
                 except Exception:
                     ok = False
-            if not ok:
+            if not ok and request.url.path.lstrip("/") not in APP_FILES:
                 return Response("authentication required", status_code=401,
                                 headers={"WWW-Authenticate": 'Basic realm="photo-embed"'})
             return await call_next(request)
@@ -402,6 +405,10 @@ def create_app(cfg: ServerConfig) -> FastAPI:
         # always revalidate: after an update the browser must not keep showing the old page
         return HTMLResponse((WEB_DIR / "index.html").read_text(encoding="utf-8"),
                             headers={"Cache-Control": "no-cache"})
+
+    for name, media_type in APP_FILES.items():   # the home screen app
+        app.add_api_route(f"/{name}", include_in_schema=False, endpoint=lambda name=name, media_type=media_type: FileResponse(
+            WEB_DIR / name, media_type=media_type, headers={"Cache-Control": "max-age=86400"}))
 
     @app.get("/people", response_class=HTMLResponse)
     def people_page():

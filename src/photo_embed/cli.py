@@ -629,6 +629,8 @@ def cmd_serve(args) -> None:
         sys.stdout = sys.stderr = log
         (data_dir(args) / service.PID_FILE).write_text(str(os.getpid()))  # for `service uninstall`
     password = args.password or os.environ.get("PHOTO_EMBED_PASSWORD")
+    args.host = args.host or "127.0.0.1"
+    args.rescan_interval = args.rescan_interval or 60
     try:
         loopback = ipaddress.ip_address(args.host).is_loopback
     except ValueError:
@@ -654,11 +656,20 @@ def cmd_service(args) -> None:
     from . import service
 
     if args.action == "install":
+        # an update reinstalls with only --port: keep what was set before (phone access, rescans)
+        before = service.installed(data_dir(args))
+        host = args.host or before.get("host") or "127.0.0.1"
+        rescan = args.rescan_interval or before.get("rescan") or 60
         password = args.password or os.environ.get("PHOTO_EMBED_PASSWORD")
-        if args.host not in ("127.0.0.1", "localhost", "::1") and not password:
+        local = host in ("127.0.0.1", "localhost", "::1")
+        if not password and not local and before.get("password"):
+            password = before["password"]
+        if not local and not password:
             sys.exit("serving beyond this computer requires --password")
+        if not args.host and host != "127.0.0.1":
+            print(f"keeping the installed settings: --host {host}{' and the password' if password else ''}")
         open_store(args).close()
-        print(service.install(data_dir(args), args.host, args.port, password, args.rescan_interval))
+        print(service.install(data_dir(args), host, args.port, password if not local else None, rescan))
     elif args.action == "uninstall":
         print(service.uninstall())
     else:
@@ -792,11 +803,12 @@ def main(argv: list[str] | None = None) -> None:
     pmg.set_defaults(func=cmd_migrate)
 
     server_opts = argparse.ArgumentParser(add_help=False)
-    server_opts.add_argument("--host", default="127.0.0.1",
-                             help="listen address (default: this computer only; 0.0.0.0 = LAN, needs --password)")
+    server_opts.add_argument("--host", help="listen address (default: this computer only, 127.0.0.1; 0.0.0.0 = LAN, "
+                                            "needs --password; `service install` keeps the installed one)")
     server_opts.add_argument("--port", type=int, default=8765)
     server_opts.add_argument("--password", help="require this password (HTTP basic auth)")
-    server_opts.add_argument("--rescan-interval", type=float, default=60, help="minutes between rescans")
+    server_opts.add_argument("--rescan-interval", type=float,
+                             help="minutes between rescans (default: 60; `service install` keeps the installed one)")
 
     pv = sub.add_parser("serve", parents=[common, server_opts], help="run the web UI + background indexer")
     pv.add_argument("--no-indexer", action="store_true", help="search only, no background indexing")

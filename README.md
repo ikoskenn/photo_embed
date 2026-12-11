@@ -127,6 +127,15 @@ By default the server only answers on this computer. To use it from other
 devices on the LAN, pass `--host 0.0.0.0 --password …` (to `serve` or
 `service install`). A password is then required (HTTP basic auth); on Linux and
 Windows the service keeps it in `service.env` in the index folder, readable only by you.
+Reinstalling (also by an update) keeps the installed address, password and rescan
+interval unless you give new ones; `--host 127.0.0.1` turns access from other devices off.
+
+**On a phone** (same Wi-Fi): open `http://<computer name>.local:8765`; any user name,
+the password above. The pages have a phone layout: search with a dense grid, swipe
+between photos, the phone's back gesture closes a photo, and the People page opens
+on the list of people. "Add to Home Screen" (Safari's share menu, or Chrome's menu)
+makes it an app icon that opens full screen. The keyboard's microphone works for
+spoken searches. Library folders can be changed only on the computer itself.
 
 **Linux and Windows** differences: OCR uses RapidOCR (PP-OCRv6 on ONNX Runtime,
 installed automatically; ~0.4 s a photo on the processor). Compared with Apple

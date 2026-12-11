@@ -173,3 +173,37 @@ def test_run_entry_data_dir(monkeypatch):
     monkeypatch.setattr(service, "_run_entry", lambda *a, **k:
                         r'C:\py\pythonw.exe -m photo_embed.cli serve --data "C:\Users\a b\photo-embed" --port 8765')
     assert service._run_entry_data_dir() == Path(r"C:\Users\a b\photo-embed")
+
+
+def test_reinstall_keeps_the_installed_settings(tmp_path, monkeypatch):
+    """An update reinstalls the service with only --port: phone access and the rescan interval stay."""
+    from photo_embed import cli
+
+    data = tmp_path / "my data"
+    data.mkdir()
+    # each platform's service file read back
+    unit = tmp_path / "photo-embed.service"
+    unit.write_text(service.systemd_unit(data, "0.0.0.0", 8765, 30), encoding="utf-8")
+    monkeypatch.setattr(service, "UNIT", unit)
+    service._write_env(data, "pw")
+    args, password = service._installed_systemd(data)
+    assert service.settings_from_args(args) == {"host": "0.0.0.0", "rescan": 30.0} and password == "pw"
+    (data / "service-task.xml").write_text(service.task_xml(data, "0.0.0.0", 8765, 30), encoding="utf-16")
+    args, password = service._installed_task(data)
+    assert service.settings_from_args(args) == {"host": "0.0.0.0", "rescan": 30.0} and password == "pw"
+    assert args[args.index("--data") + 1] == str(data)
+
+    installs = []
+    monkeypatch.setattr(service, "install", lambda *a: installs.append(a) or "ok")
+    monkeypatch.delenv("PHOTO_EMBED_PASSWORD", raising=False)
+    before = {"host": "0.0.0.0", "rescan": 30.0, "password": "pw"}
+    monkeypatch.setattr(service, "installed", lambda d: before)
+    cli.main(["service", "install", "--data", str(data), "--port", "8765"])
+    assert installs[-1][1:] == ("0.0.0.0", 8765, "pw", 30.0)                       # kept
+    cli.main(["service", "install", "--data", str(data), "--host", "127.0.0.1"])
+    assert installs[-1][1:] == ("127.0.0.1", 8765, None, 30.0)                     # back to this computer only
+    before = {}
+    cli.main(["service", "install", "--data", str(data)])
+    assert installs[-1][1:] == ("127.0.0.1", 8765, None, 60)                       # a first install
+    with pytest.raises(SystemExit):
+        cli.main(["service", "install", "--data", str(data), "--host", "0.0.0.0"])  # LAN needs a password

@@ -88,6 +88,55 @@ def install(data_dir: Path, host: str, port: int, password: str | None, rescan_m
         data_dir, host, port, password, rescan_minutes)
 
 
+def installed(data_dir: Path) -> dict:
+    """The settings of the installed service, if any: {"host", "rescan", "password"} (each only if found)."""
+    try:
+        args, password = {"macos": _installed_launchd, "linux": _installed_systemd,
+                          "windows": _installed_task}[_platform()](Path(data_dir))
+    except (OSError, ValueError, KeyError, plistlib.InvalidFileException, SystemExit):
+        return {}
+    return settings_from_args(args) | ({"password": password} if password else {})
+
+
+def settings_from_args(args: list[str]) -> dict:
+    def value(flag):
+        return args[args.index(flag) + 1] if flag in args[:-1] else None
+    out = {}
+    if value("--host"):
+        out["host"] = value("--host")
+    if value("--rescan-interval"):
+        out["rescan"] = float(value("--rescan-interval"))
+    return out
+
+
+def _installed_launchd(data_dir: Path) -> tuple[list[str], str | None]:
+    with open(PLIST, "rb") as f:
+        plist = plistlib.load(f)
+    return plist["ProgramArguments"], plist.get("EnvironmentVariables", {}).get("PHOTO_EMBED_PASSWORD")
+
+
+def _installed_systemd(data_dir: Path) -> tuple[list[str], str | None]:
+    import shlex
+
+    line = next(ln for ln in UNIT.read_text(encoding="utf-8").splitlines() if ln.startswith("ExecStart="))
+    return shlex.split(line.removeprefix("ExecStart=")), read_env(data_dir).get("PHOTO_EMBED_PASSWORD")
+
+
+def _installed_task(data_dir: Path) -> tuple[list[str], str | None]:
+    import re
+    from xml.sax.saxutils import unescape
+
+    xml = (data_dir / "service-task.xml").read_text(encoding="utf-16")
+    cmd = unescape(re.search(r"<Arguments>(.*?)</Arguments>", xml, re.S).group(1))
+    return _split_windows(cmd), read_env(data_dir).get("PHOTO_EMBED_PASSWORD")
+
+
+def _split_windows(cmd: str) -> list[str]:
+    """Split a list2cmdline() command (our own: quotes only around arguments with spaces)."""
+    parts = cmd.split('"')
+    return [a for i, part in enumerate(parts) for a in ([part] if i % 2 else part.split())]
+
+
 def uninstall() -> str:
     return {"macos": _uninstall_launchd, "linux": _uninstall_systemd, "windows": _uninstall_task}[_platform()]()
 
@@ -323,8 +372,7 @@ def _run_entry_data_dir() -> Path | None:
     cmd = _run_entry() if sys.platform.startswith("win") else None
     if not cmd:
         return None
-    parts = cmd.split('"')
-    args = [a for i, part in enumerate(parts) for a in ([part] if i % 2 else part.split())]
+    args = _split_windows(cmd)
     return Path(args[args.index("--data") + 1]) if "--data" in args else None
 
 
