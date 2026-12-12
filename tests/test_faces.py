@@ -302,8 +302,13 @@ def test_ids_given_on_upgrade_and_kept(tmp_path):
     # a version 10 database: no uid column, no annotator id
     import sqlite3
     conn = sqlite3.connect(db)
-    conn.execute("DROP INDEX people_uid")
-    conn.execute("ALTER TABLE people DROP COLUMN uid")
+    conn.executescript("""
+        DROP INDEX people_uid;
+        CREATE TABLE people_v10 (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                                 created_at REAL NOT NULL, note TEXT);
+        INSERT INTO people_v10 SELECT id, name, created_at, note FROM people;
+        DROP TABLE people;
+        ALTER TABLE people_v10 RENAME TO people;""")   # (DROP COLUMN fails on some SQLite builds)
     conn.execute("DELETE FROM meta WHERE key = 'annotator_id'")
     conn.execute("UPDATE meta SET value = '10' WHERE key = 'schema_version'")
     conn.commit()
