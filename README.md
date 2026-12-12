@@ -592,6 +592,9 @@ search> ocr: /nas/shared/photo/some/IMG_1234.jpg
    its albums carry over to the hub if comments turn out to matter. To decide:
    whether other people's children appear in shared photos, link removal and
    expiry (downloaded copies can't be called back), and who owns the account.
+   Sharing face names within a family, so the work is done once and suggestions
+   learn from everyone's photos: a file format is proposed in
+   [docs/sharing-format.md](docs/sharing-format.md).
 7. Extras: near-duplicate detection, video keyframes, fuzzy OCR
    matching, Linux OCR backend (RapidOCR)
    Updating from the app: an "Update now" button next to the new-version notice.
