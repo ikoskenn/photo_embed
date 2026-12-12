@@ -81,7 +81,8 @@ remains. Each installation has an annotator id (`a-<uuid>`, in `meta`).
 
 ## The bundle
 
-One zip file, `NAME.pe-share.zip`, UTF-8 throughout:
+One zip file, `NAME.pe-share.zip`, UTF-8 throughout, encrypted for sending as
+`NAME.pe-share.zip.age` (see Privacy):
 
 | File | Contents |
 |---|---|
@@ -174,10 +175,12 @@ Even within a family:
 - **Withdrawal.** Anyone can ask to be taken out. A `withdrawn` record tells importers
   to delete what they got. It can't recall copies already made, but the tools should
   honour it.
-- **Encrypt for the journey.** A bundle sent by email or a cloud drive is encrypted, for
-  example with [age](https://age-encryption.org) using a passphrase or the family
-  members' keys: `NAME.pe-share.zip.age`. photo-embed would encrypt and decrypt it
-  itself, so nobody has to handle the tool.
+- **Encrypt for the journey.** A bundle sent by email or a cloud drive is encrypted with
+  [age](https://age-encryption.org): `NAME.pe-share.zip.age`. photo-embed encrypts and
+  decrypts it itself, so nobody has to handle the tool. Built: a passphrase (age's scrypt
+  mode). By default it is made up: 4 groups of 4 characters without look-alikes, about 79
+  bits, told to the recipient another way than the file. Later, for families who exchange
+  often: the family members' age keys, so no passphrase needs passing on.
 - **Least by default.** The default export is "looks" for the chosen people, with no
   photo keys and no face pictures. Decisions about photos and face pictures are
   extra choices.
@@ -208,8 +211,9 @@ write access to the photo folders, so it stays off by default.
      a source, the people it added (while they have no faces named here), and the
      second ids it gave.
    - Faces smaller than 40 px are not exported. `named` records carry no `how` yet.
-   - Not yet: face pictures, encryption, a button on the People page, and showing
-     where a suggestion came from.
+   - Encrypted by default with a made-up passphrase (see Privacy).
+   - Not yet: face pictures, a button on the People page, and showing where a
+     suggestion came from.
 3. Decisions about photos, with exact and fallback photo matching. Tune the thresholds
    on real copies (messaging-app versions, resized exports).
 4. The other kinds of data (tags, captions, events, albums) as new record types.

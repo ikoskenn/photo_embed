@@ -1979,6 +1979,7 @@ dependencies = [
     { name = "pillow" },
     { name = "pillow-heif" },
     { name = "pyobjc-framework-vision", marker = "sys_platform == 'darwin'" },
+    { name = "pyrage" },
     { name = "rapidocr", marker = "sys_platform != 'darwin'" },
     { name = "sacremoses" },
     { name = "sentencepiece" },
@@ -2018,6 +2019,7 @@ requires-dist = [
     { name = "pillow", specifier = ">=10.0" },
     { name = "pillow-heif", specifier = ">=0.18" },
     { name = "pyobjc-framework-vision", marker = "sys_platform == 'darwin'", specifier = ">=10.3" },
+    { name = "pyrage", specifier = ">=1.4" },
     { name = "rapidocr", marker = "sys_platform != 'darwin'", specifier = ">=3.10" },
     { name = "sacremoses", specifier = ">=0.1" },
     { name = "sentencepiece", specifier = ">=0.2" },
@@ -2574,6 +2576,18 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/a0/1a/e37ac241fa3ed4187ca3d94b66779799b8e406aa1d2715cd651b9de74a90/pyobjc_framework_vision-13.1-cp314-cp314t-macosx_10_15_universal2.whl", hash = "sha256:547bc4a10f00f4b739bfc2e3ccc2453f6b941eec93274232798ae1961935eea6", size = 14988, upload-time = "2026-11-24T20:24:30.386Z" },
     { url = "https://files.pythonhosted.org/packages/71/78/960ccd6dfbddf192ddd7ba0957cf7c932c02cb5994ef52a6b2d89ff6c841/pyobjc_framework_vision-13.1-cp315-cp315-macosx_10_15_universal2.whl", hash = "sha256:8ad35e8cb84b66c31830d1ae3073ee5dad54795031420ae81d483d899e6a414b", size = 14797, upload-time = "2026-11-24T20:24:31.16Z" },
     { url = "https://files.pythonhosted.org/packages/db/29/b746097f1708cea884e5c2c788bc82d97655e5d9d8450d0c565a64e7bebd/pyobjc_framework_vision-13.1-cp315-cp315t-macosx_10_15_universal2.whl", hash = "sha256:8519420d7040f4d90cae77fef385d8498434614a1bf4908544d6d5e7a7bcd0c3", size = 14986, upload-time = "2026-11-24T20:24:31.925Z" },
+]
+
+[[package]]
+name = "pyrage"
+version = "1.4.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/15/a4/612910dbedf7d9fb24ec58474849438b6f88e078e1a100f73a54a605d228/pyrage-1.4.0.tar.gz", hash = "sha256:545bf188e8d217ec88c32bc8e8bf56026c8c0b1b1f96d2688cedf1427ab0e827", size = 32198, upload-time = "2026-08-23T22:48:59.906Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/13/bb/6b167a449e95ecf0eaf4277c949a89a29dfc08cc533f710a9e6f12bef513/pyrage-1.4.0-cp310-abi3-macosx_10_12_x86_64.macosx_11_0_arm64.macosx_10_12_universal2.whl", hash = "sha256:bcf4177aea91a9f48951db8001c1385baafbae62cc15d691ef43efebaab6b8db", size = 1701313, upload-time = "2026-08-23T22:48:53.835Z" },
+    { url = "https://files.pythonhosted.org/packages/5a/cb/d88aaab0b89141802473f6139fe8e05519d1b6ac06bff8231a1378a5674f/pyrage-1.4.0-cp310-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:f868b360ccd3f836326d42b532fae3e8eb8340a88cca0a39c0ae10fce68f6cc5", size = 882978, upload-time = "2026-08-23T22:48:55.525Z" },
+    { url = "https://files.pythonhosted.org/packages/d9/f0/41da7d88cfdad2eba492f3275ec50a65916ccd3a78140fb15875569ad1ff/pyrage-1.4.0-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:7f4eb0cbc2b4aee5deac9862c47b3895866df5554153951af822e9c581e68558", size = 924673, upload-time = "2026-08-23T22:48:57.1Z" },
+    { url = "https://files.pythonhosted.org/packages/d3/8c/354fdb9ee7b45a2060272c623536b2cf9f0996de2242eaac177cff3f8003/pyrage-1.4.0-cp310-abi3-win_amd64.whl", hash = "sha256:c4a5dcd24a14b5e0d4cccff13649a2b8f1609ad45d6438bb85f35d84b0c8155e", size = 848219, upload-time = "2026-08-23T22:48:58.702Z" },
 ]
 
 [[package]]

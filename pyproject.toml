@@ -26,6 +26,7 @@ dependencies = [
     "uvicorn>=0.30",
     "babel>=2.19.0",
     "libvoikko>=4.3",
+    "pyrage>=1.4",
 ]
 
 [project.urls]

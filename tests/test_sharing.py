@@ -188,21 +188,53 @@ def test_bad_bundles(tmp_path):
         assert "Nobody" in str(e)
 
 
+def test_encrypted_bundle(tmp_path):
+    a = library(tmp_path, "a", [(1, "Venla", 3)])
+    b = library(tmp_path, "b", [(1, None, 2)])
+    phrase = sharing.new_passphrase()
+    assert len(phrase) == 19 and phrase.count("-") == 3
+    path = tmp_path / "x.pe-share.zip.age"
+    sharing.export_looks(a, path, ["Venla"], from_name="Anna", passphrase=phrase)
+    assert sharing.is_encrypted(path) and b"Venla" not in path.read_bytes()
+    for wrong, text in ((None, "passphrase is needed"), ("not it", "wrong passphrase")):
+        try:
+            sharing.import_bundle(b, path, passphrase=wrong)
+            raise AssertionError("imported")
+        except ValueError as e:
+            assert text in str(e)
+    sloppy = phrase.lower().replace("-", " ")                               # as typed from a phone call
+    assert sharing.import_bundle(b, path, passphrase=sloppy)["new"] == ["Venla"]
+
+
 def test_cli(tmp_path):
+    import os
+
     a = library(tmp_path, "a", [(1, "Venla", 3)])
     b = library(tmp_path, "b", [(1, None, 2)])
 
-    def run(store, *args):
+    def run(store, *args, phrase=None):
+        env = {k: v for k, v in os.environ.items() if k != "PHOTO_EMBED_SHARE_PASSPHRASE"}
+        if phrase:
+            env["PHOTO_EMBED_SHARE_PASSPHRASE"] = phrase
         return subprocess.run([sys.executable, "-m", "photo_embed.cli", "faces", *args, "--data", str(store.data_dir)],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
 
     out = run(a, "export", str(tmp_path / "family"), "--people", "Venla", "--from", "Anna")
     assert out.returncode == 0 and "Venla: 3 faces" in out.stdout, out.stderr
-    path = tmp_path / "family.pe-share.zip"
-    out = run(b, "import", str(path), "--dry-run")
+    phrase = out.stdout.split("Passphrase: ")[1].split()[0]                  # made up, shown once
+    path = tmp_path / "family.pe-share.zip.age"
+    assert sharing.is_encrypted(path)
+    assert "it is encrypted" in run(b, "import", str(path)).stderr            # no terminal to ask in
+    assert "wrong passphrase" in run(b, "import", str(path), phrase="nope nope nope").stderr
+    out = run(b, "import", str(path), "--dry-run", phrase=phrase)
     assert "would be added" in out.stdout and not sharing.sources(b), out.stderr
-    out = run(b, "import", str(path))
+    out = run(b, "import", str(path), phrase=phrase)
     assert "added (no faces named here yet): Venla" in out.stdout, out.stderr
     assert "Venla: 3 faces" in run(b, "shared").stdout
     assert "took away everything imported from Anna" in run(b, "unshare", "Anna").stdout
     assert "nothing shared" in run(b, "shared").stdout
+    out = run(a, "export", str(tmp_path / "own"), "--people", "Venla", phrase="our own long phrase")
+    assert "Passphrase:" not in out.stdout and "Venla" in run(b, "import", str(tmp_path / "own.pe-share.zip.age"),
+                                                               phrase="our own long phrase").stdout
+    out = run(a, "export", str(tmp_path / "plain"), "--people", "Venla", "--no-encrypt")
+    assert "Not encrypted" in out.stdout and zipfile.is_zipfile(tmp_path / "plain.pe-share.zip")

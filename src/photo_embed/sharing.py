@@ -7,6 +7,10 @@ from this library's own, by source, and are only used for suggesting names: a fa
 that looks like Venla's shared faces is offered as "Venla?" to confirm. A newer bundle
 from the same person replaces their earlier one, and `forget_source` takes it all away.
 
+Bundles travel encrypted (age format, https://age-encryption.org: a passphrase, scrypt):
+`export_looks` makes up a passphrase to tell the recipient another way, and the result can
+also be opened with the standard `age` tool.
+
 People are matched by their permanent id (people.uid). One not known here is added (no
 faces of their own yet), unless the name is already someone else's here: then it waits
 until the user says whether they are the same person (`same`) or not (`separate`).
@@ -16,6 +20,7 @@ from __future__ import annotations
 import getpass
 import io
 import json
+import secrets
 import time
 import zipfile
 from datetime import datetime, timezone
@@ -27,6 +32,41 @@ FORMAT = "photo-embed-share/1"
 SUFFIX = ".pe-share.zip"
 MAX_FILE = 512 * 1024 * 1024   # uncompressed size of any part of a bundle: refuse anything bigger
 MIN_FACE_PX = 40               # smaller faces (background people) give unreliable vectors: not exported
+AGE_MAGIC = b"age-encryption.org/v1\n"
+PASS_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"   # no 0/O, 1/I/L: easy to read out
+PASS_GROUPS = 4                                   # 4 groups of 4: about 79 bits
+
+
+class NeedsPassphrase(ValueError):
+    """The bundle is encrypted and no passphrase was given."""
+
+
+def new_passphrase() -> str:
+    return "-".join("".join(secrets.choice(PASS_ALPHABET) for _ in range(4)) for _ in range(PASS_GROUPS))
+
+
+def is_encrypted(path: Path) -> bool:
+    try:
+        with open(path, "rb") as f:
+            return f.read(len(AGE_MAGIC)) == AGE_MAGIC
+    except OSError:
+        return False
+
+
+def _decrypt(data: bytes, passphrase: str) -> bytes:
+    """Decrypt; a made-up passphrase may be typed in lower case, with spaces or without dashes."""
+    from pyrage import DecryptError, passphrase as age
+
+    tries = [passphrase]
+    plain = "".join(c for c in passphrase.upper() if c.isalnum())
+    if len(plain) == 4 * PASS_GROUPS and all(c in PASS_ALPHABET for c in plain):
+        tries.append("-".join(plain[i:i + 4] for i in range(0, len(plain), 4)))
+    for p in dict.fromkeys(tries):
+        try:
+            return age.decrypt(data, p)
+        except DecryptError:
+            pass
+    raise ValueError("wrong passphrase")
 
 
 def _iso(ts: float | None) -> str:
@@ -45,8 +85,10 @@ def share_name(store, name: str | None = None) -> str:
     return row[0] if row else getpass.getuser()
 
 
-def export_looks(store, path: Path, names: list[str], from_name: str | None = None) -> dict:
-    """Write what these people look like to a bundle at `path`. Returns counts per person."""
+def export_looks(store, path: Path, names: list[str], from_name: str | None = None,
+                 passphrase: str | None = None) -> dict:
+    """Write what these people look like to a bundle at `path`, encrypted with `passphrase` unless it
+    is None. Returns the sender's name and the face counts per person."""
     from .faces import MODEL
 
     people = []
@@ -78,13 +120,19 @@ def export_looks(store, path: Path, names: list[str], from_name: str | None = No
     buf = io.BytesIO()
     np.save(buf, np.stack(vectors).astype(np.float16) if vectors else np.zeros((0, 512), np.float16),
             allow_pickle=False)
-    path = Path(path)
-    tmp = path.with_name(path.name + ".tmp")
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
         z.writestr("people.jsonl", "".join(json.dumps(x, ensure_ascii=False) + "\n" for x in person_lines))
         z.writestr("faces.jsonl", "".join(json.dumps(x, ensure_ascii=False) + "\n" for x in face_lines))
         z.writestr("vectors.npy", buf.getvalue())
+    out = data.getvalue()
+    if passphrase is not None:
+        from pyrage import passphrase as age
+        out = age.encrypt(out, passphrase)
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(out)
     tmp.replace(path)
     return dict(sender=sender, people=counts)
 
@@ -94,12 +142,20 @@ def export_looks(store, path: Path, names: list[str], from_name: str | None = No
 class Bundle:
     """A bundle's contents, checked: who made it, the people (uid -> label), and the faces of each."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, passphrase: str | None = None):
         from .faces import MODEL
 
         try:
-            z = zipfile.ZipFile(path)
-        except (zipfile.BadZipFile, OSError) as e:
+            data = Path(path).read_bytes()
+        except OSError as e:
+            raise ValueError(str(e)) from e
+        if data.startswith(AGE_MAGIC):
+            if not passphrase:
+                raise NeedsPassphrase("it is encrypted: the passphrase is needed")
+            data = _decrypt(data, passphrase)
+        try:
+            z = zipfile.ZipFile(io.BytesIO(data))
+        except zipfile.BadZipFile as e:
             raise ValueError(f"not a shared-faces bundle ({e})") from e
         with z:
             for info in z.infolist():
@@ -154,10 +210,11 @@ class Bundle:
                 self.faces.setdefault(uid, []).append(rows[face])
 
 
-def import_bundle(store, path: Path, same=(), separate=(), dry_run: bool = False) -> dict:
+def import_bundle(store, path: Path, same=(), separate=(), dry_run: bool = False,
+                  passphrase: str | None = None) -> dict:
     """Bring in a bundle. `same` / `separate`: names (as in the bundle) whose holder here, with another
     id, is the same person / a different one. Returns what was done, for `describe`."""
-    b = Bundle(Path(path))
+    b = Bundle(Path(path), passphrase)
     if b.annotator == store.annotator_id():
         raise ValueError("that is this library's own export")
     same = {" ".join(n.split()).lower() for n in same}

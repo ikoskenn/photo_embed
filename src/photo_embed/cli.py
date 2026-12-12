@@ -486,7 +486,7 @@ def cmd_faces(args) -> None:
     store = open_store(args)
     if args.action in ("export", "shared", "unshare") or (
             args.action == "import" and args.source and Path(args.source).expanduser().is_file()
-            and zipfile.is_zipfile(Path(args.source).expanduser())):
+            and (zipfile.is_zipfile(Path(args.source).expanduser()) or is_encrypted(Path(args.source).expanduser()))):
         share_command(store, args)
         return
     if args.action == "import":
@@ -553,8 +553,18 @@ def cmd_faces(args) -> None:
           + ("" if available() else f"\n({install_hint()})"))
 
 
+def is_encrypted(path: Path) -> bool:
+    from .sharing import is_encrypted as encrypted
+    return encrypted(path)
+
+
+PASSPHRASE_ENV = "PHOTO_EMBED_SHARE_PASSPHRASE"   # instead of typing it (scripts, tests)
+
+
 def share_command(store, args) -> None:
     """faces export / import (a bundle) / shared / unshare: what people look like, shared with family."""
+    import getpass
+
     from . import sharing
 
     if args.action == "export":
@@ -562,21 +572,47 @@ def share_command(store, args) -> None:
         if not args.source or not names:
             raise SystemExit('give a file and the people: photo-embed faces export FILE --people "Venla, Kaisu"')
         out = Path(args.source).expanduser()
-        if not out.name.endswith(sharing.SUFFIX):
-            out = out.with_name(out.name + sharing.SUFFIX)
+        name = out.name.removesuffix(".age")
+        if not name.endswith(sharing.SUFFIX):
+            name += sharing.SUFFIX
+        out = out.with_name(name if args.no_encrypt else name + ".age")
+        made_up = False
+        if args.no_encrypt:
+            phrase = None
+        elif os.environ.get(PASSPHRASE_ENV):
+            phrase = os.environ[PASSPHRASE_ENV]
+        elif args.passphrase:
+            phrase = getpass.getpass("Passphrase for the file: ")
+            if len(phrase) < 10:
+                raise SystemExit("use at least 10 characters (or leave out --passphrase to get one made up)")
+            if getpass.getpass("Again: ") != phrase:
+                raise SystemExit("the two didn't match")
+        else:
+            phrase, made_up = sharing.new_passphrase(), True
         try:
-            done = sharing.export_looks(store, out, names, from_name=args.from_name)
+            done = sharing.export_looks(store, out, names, from_name=args.from_name, passphrase=phrase)
         except ValueError as e:
             raise SystemExit(str(e))
         print(f"{out}: what {len(done['people'])} people look like, from {done['sender']}")
-        for name, n in done["people"].items():
-            print(f"  {name}: {n} faces")
+        for person, n in done["people"].items():
+            print(f"  {person}: {n} faces")
         print("It holds face vectors and years only: no photos, places or file names. Still, it can recognise\n"
-              "these people in any photo: send it only to family, in a safe way.")
+              "these people in any photo: send it only to family.")
+        if made_up:
+            print(f"\nPassphrase: {phrase}\n\nTell it to them another way than the file (a call, another app). "
+                  "They import the file\nwith `photo-embed faces import FILE`, which asks for it.")
+        elif phrase is None:
+            print("Not encrypted (--no-encrypt): don't send it through email or a cloud drive as it is.")
     elif args.action == "import":
+        path = Path(args.source).expanduser()
+        phrase = os.environ.get(PASSPHRASE_ENV)
+        if not phrase and sharing.is_encrypted(path):
+            if not sys.stdin.isatty():
+                raise SystemExit(f"cannot import {args.source}: it is encrypted; set {PASSPHRASE_ENV} or run it in a terminal")
+            phrase = getpass.getpass("Passphrase (from the sender): ")
         try:
-            stats = sharing.import_bundle(store, Path(args.source).expanduser(), same=args.same or [],
-                                          separate=args.separate or [], dry_run=args.dry_run)
+            stats = sharing.import_bundle(store, path, same=args.same or [], separate=args.separate or [],
+                                          dry_run=args.dry_run, passphrase=phrase)
         except ValueError as e:
             raise SystemExit(f"cannot import {args.source}: {e}")
         print(sharing.describe_import(stats, args.dry_run))
@@ -848,6 +884,10 @@ def main(argv: list[str] | None = None) -> None:
     pfc.add_argument("--dry-run", action="store_true", help="import: only tell what would change")
     pfc.add_argument("--people", action="append", help='export: whose faces, e.g. "Venla, Kaisu"')
     pfc.add_argument("--from", dest="from_name", help="export: your name as the family knows it (remembered)")
+    pfc.add_argument("--passphrase", action="store_true",
+                     help="export: type your own passphrase instead of getting one made up")
+    pfc.add_argument("--no-encrypt", action="store_true",
+                     help="export: don't encrypt (e.g. between your own computers)")
     pfc.add_argument("--same", action="append", metavar="NAME",
                      help="import a bundle: this name means the same person as the one here")
     pfc.add_argument("--separate", action="append", metavar="NAME",

@@ -238,7 +238,7 @@ uv run photo-embed faces forget --yes      # delete all face data
 uv run photo-embed faces scan              # in the foreground, when the server isn't running
 uv run photo-embed faces import OTHER_DATA_DIR [--dry-run]   # names from another index
 uv run photo-embed faces export FILE --people "Venla, Kaisu" [--from Anna]   # what they look like, for family
-uv run photo-embed faces import FILE.pe-share.zip [--same NAME] [--separate NAME] [--dry-run]
+uv run photo-embed faces import FILE.pe-share.zip.age [--same NAME] [--separate NAME] [--dry-run]
 uv run photo-embed faces shared            # what family members' bundles brought here
 uv run photo-embed faces unshare Anna      # take it all away again
 ```
@@ -267,7 +267,12 @@ shared from even years and suggested for photos from odd years: 64–100 % of a
 person's faces got the right suggestion (97 % or more for four of six people);
 3 of 1,640 got a wrong one of the six names, 7 of 4,144 other people's faces got
 one of these names, and no strangers did. The file can recognise these people in any photo:
-send it only to family, in a safe way (encryption is planned). The format is
+send it only to family. It is encrypted: `export` makes up a passphrase
+(`K7QM-2HXD-9WPA-RT4E`) to tell the recipient another way than the file, by phone or another
+app, and `import` asks for it (typed in any case, with or without the dashes).
+`--passphrase` asks for your own instead, and `--no-encrypt` leaves the file plain,
+for example between your own computers. The file is in the standard
+[age](https://age-encryption.org) format. The format is
 described in [docs/sharing-format.md](docs/sharing-format.md).
 
 Every photo is looked at once (by content, so copies and moved files are not
