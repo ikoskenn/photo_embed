@@ -124,7 +124,8 @@ if ! "$PE" service install --port "$PORT"; then
     exit 0
 fi
 i=0
-until curl -fs -o /dev/null "$URL/"; do
+# any answer counts: with a password (--host for the phone) the page answers 401 until signed in
+until [ "$(curl -s -o /dev/null -w '%{http_code}' "$URL/" 2>/dev/null)" != "000" ]; do
     i=$((i + 1))
     [ $i -ge 60 ] && fail "the server did not answer at $URL; see: $PE service status"
     sleep 1

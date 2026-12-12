@@ -136,7 +136,9 @@ function Install-PhotoEmbed {
     }
     $ok = $false
     for ($i = 0; $i -lt 90 -and -not $ok; $i++) {
-        try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 "$Url/" | Out-Null; $ok = $true } catch { Start-Sleep 1 }
+        # any answer counts: with a password the page answers 401 until signed in
+        try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 "$Url/" | Out-Null; $ok = $true }
+        catch { if ($_.Exception.Response) { $ok = $true } else { Start-Sleep 1 } }
     }
     if (-not $ok) { Write-Error "the server did not answer at $Url; see: photo-embed service status"; return }
     Say "photo-embed is running at $Url"
