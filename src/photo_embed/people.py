@@ -80,19 +80,29 @@ def without(groups: list[np.ndarray], face_ids) -> tuple[list[np.ndarray], int]:
 class Suggester:
     """Who an unnamed face or group most likely is, among the named people."""
 
-    def __init__(self, ids: np.ndarray, emb: np.ndarray, person_ids: np.ndarray, rejects: dict):
+    def __init__(self, ids: np.ndarray, emb: np.ndarray, person_ids: np.ndarray, rejects: dict,
+                 own: dict[int, int] | None = None):
         self.emb, self.person_ids, self.rejects = emb, person_ids, rejects
         self.people = np.unique(person_ids)
-        self.ids = ids
+        self.ids = ids                       # face ids; -1 for faces shared by family members (sharing.py)
+        self.own = own if own is not None else {int(p): int(n) for p, n in zip(*np.unique(person_ids, return_counts=True))}
 
     @classmethod
     def load(cls, store) -> Suggester:
+        """The named faces here, and the faces family members shared of people known here."""
         ids, emb = store.face_vectors("status = 'named'")
         owner = dict(store.conn.execute("SELECT id, person_id FROM faces WHERE status = 'named'").fetchall())
+        person_ids = np.array([owner[int(i)] for i in ids], dtype=np.int64)
+        own = {int(p): int(n) for p, n in zip(*np.unique(person_ids, return_counts=True))}
+        shared_pids, shared_emb = store.shared_face_vectors()
+        if len(shared_pids):
+            ids = np.concatenate([ids, np.full(len(shared_pids), -1, dtype=np.int64)])
+            emb = np.concatenate([emb, shared_emb])
+            person_ids = np.concatenate([person_ids, shared_pids])
         rejects = defaultdict(set)
         for fid, pid in store.conn.execute("SELECT face_id, person_id FROM face_rejects"):
             rejects[fid].add(pid)
-        return cls(ids, emb, np.array([owner[int(i)] for i in ids], dtype=np.int64), rejects)
+        return cls(ids, emb, person_ids, rejects, own)
 
     def best(self, emb: np.ndarray, face_ids=(), top: int = 3) -> tuple[int, float] | None:
         """(person id, similarity) for faces `emb` (one group), or None if nobody is close enough."""
@@ -165,6 +175,8 @@ class Groups:
 
 PROBABLY_SIM = 0.50   # measured on the user's faces: 98% of named faces found, 1 of 400 strangers named
 PROBABLY_REFRESH = 120  # while faces are still being found, recompute at most this often
+MIN_OWN_FOR_SEARCH = 3  # a person's "probably them" photos count in searches once this many faces are named
+                        # here: until then, matches found only through faces shared by others are suggestions
 REVIEW_SIM = 0.45     # suggestions to confirm (People page, photo view): 3 of 400 strangers got a name here
 
 _probable_lock = threading.Lock()
@@ -175,12 +187,12 @@ class Probable:
     """Who each unnamed face most likely is. `by_face`: every face close enough to review (REVIEW_SIM);
     `by_hash` / `by_person`: only the "probably them" ones (PROBABLY_SIM), for search."""
 
-    def __init__(self, by_face: dict[int, tuple[int, float, str]]):
+    def __init__(self, by_face: dict[int, tuple[int, float, str]], not_searched: set[int] = frozenset()):
         self.by_face = by_face                      # face id -> (person id, similarity, content hash)
         self.by_hash: dict[str, dict[int, float]] = {}
         self.by_person: dict[int, set[str]] = defaultdict(set)
         for pid, sim, h in by_face.values():
-            if sim >= PROBABLY_SIM:
+            if sim >= PROBABLY_SIM and pid not in not_searched:
                 self.by_hash.setdefault(h, {})
                 self.by_hash[h][pid] = max(self.by_hash[h].get(pid, 0.0), sim)
                 self.by_person[pid].add(h)
@@ -230,7 +242,9 @@ def compute_probable(store, threshold: float = None, top: int = 3, chunk: int = 
             for row in np.flatnonzero(best >= threshold):
                 fid = int(part[row])
                 by_face[fid] = (int(who[row]), round(float(best[row]), 3), hashes[fid])
-        return Probable(by_face)
+        # people known here mostly from faces others shared: their matches are only suggestions for now
+        shared = {int(p) for p in np.unique(sugg.person_ids[sugg.ids < 0])}
+        return Probable(by_face, {p for p in shared if sugg.own.get(p, 0) < MIN_OWN_FOR_SEARCH})
 
 
 def probable(store) -> Probable:

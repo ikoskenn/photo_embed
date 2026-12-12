@@ -385,3 +385,32 @@ def test_home_screen_app_files(env):
     assert c.get("/").status_code == 401 and c.get("/people").status_code == 401
     assert c.get("/", auth=("any", "pw")).status_code == 200
     assert c.get("/people", auth=("any", "pw")).status_code == 200
+
+
+def test_people_api_with_shared_faces_only(client_factory, env):
+    """A person known only from faces a family member shared (sharing.py): listed, suggested, browsable."""
+    import numpy as np
+
+    from photo_embed import faces
+
+    make, _ = client_factory
+    tmp, photos, data, store = env
+    c = make()
+    v = np.zeros(512, dtype=np.float32)
+    v[0] = 1
+    store.put_faces("h0", faces.MODEL, [((0.1, 0.1, 0.5, 0.5), 0.9, v)])
+    pid = store.person_id("Venla")
+    uid = store.person(pid)["uid"]
+    src = store.conn.execute("INSERT INTO share_sources (annotator, name, imported_at) VALUES ('a-x', 'Anna', 0)").lastrowid
+    store.conn.execute("INSERT INTO shared_people VALUES (?, ?, 'Venla', 'new')", (src, uid))
+    store.conn.executemany("INSERT INTO shared_faces (source_id, uid, year, embedding) VALUES (?, ?, 2020, ?)",
+                           [(src, uid, v.tobytes())] * 3)
+    store._bump_faces()
+    store.commit()
+    people = c.get("/api/people").json()["people"]
+    assert [(p["name"], p["faces"]) for p in people] == [("Venla", 0)]
+    sugg = c.get("/api/people/suggestions").json()
+    assert [(p["name"], p["count"]) for p in sugg["people"]] == [("Venla", 1)]
+    assert c.get(f"/api/people/{pid}/suggestions").json()["total"] == 1
+    for part in ("faces", "profile"):
+        assert c.get(f"/api/people/{pid}/{part}").status_code == 200

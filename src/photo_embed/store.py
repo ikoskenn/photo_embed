@@ -142,6 +142,29 @@ CREATE TABLE IF NOT EXISTS people (
     note       TEXT,                    -- the owner's note ("Venla's sailing buddy"): shown, not searched
     uid        TEXT                     -- permanent id ("p-<uuid>"): kept through renames, shared with others
 );
+CREATE TABLE IF NOT EXISTS share_sources (    -- family members whose shared faces were imported (sharing.py)
+    id          INTEGER PRIMARY KEY,
+    annotator   TEXT NOT NULL UNIQUE,         -- their installation's permanent id
+    name        TEXT NOT NULL,                -- what they call themselves
+    exported_at TEXT,
+    imported_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS shared_people (    -- the people in a source's latest bundle
+    source_id INTEGER NOT NULL REFERENCES share_sources(id) ON DELETE CASCADE,
+    uid       TEXT NOT NULL,                  -- their permanent id
+    label     TEXT NOT NULL,                  -- the name they use
+    status    TEXT NOT NULL,                  -- linked | new (made here by the import) | pending (the name is
+                                              -- someone else's here: same or different person, to decide)
+    PRIMARY KEY (source_id, uid)
+);
+CREATE TABLE IF NOT EXISTS shared_faces (     -- what those people look like: only for suggesting names
+    id        INTEGER PRIMARY KEY,
+    source_id INTEGER NOT NULL REFERENCES share_sources(id) ON DELETE CASCADE,
+    uid       TEXT NOT NULL,                  -- whose face (permanent id; used once it is known here)
+    year      INTEGER,
+    embedding BLOB NOT NULL                   -- float32, L2-normalised
+);
+CREATE INDEX IF NOT EXISTS shared_faces_source ON shared_faces(source_id);
 CREATE TABLE IF NOT EXISTS person_aliases (  -- permanent ids of people merged into another one
     uid       TEXT PRIMARY KEY,
     person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE
@@ -1044,6 +1067,7 @@ class Store:
             self.conn.execute("DELETE FROM face_rejects")
             self.conn.execute("DELETE FROM face_quality")
             self.conn.execute("DELETE FROM person_aliases")
+            self.conn.execute("DELETE FROM share_sources")   # and their people and faces
             self.conn.execute("DELETE FROM people")
         else:
             self.conn.executemany("DELETE FROM faces WHERE id = ?", [(i,) for i in ids])
@@ -1136,6 +1160,22 @@ class Store:
             return None
         return dict(id=row[0], name=row[1], note=row[2], groups=self._groups_by_person(person_id).get(person_id, []),
                     uid=row[3])
+
+    def uid_owners(self) -> dict[str, int]:
+        """Every permanent id known here (own and merged ones) -> person id."""
+        out = dict(self.conn.execute("SELECT uid, person_id FROM person_aliases"))
+        out.update(self.conn.execute("SELECT uid, id FROM people WHERE uid IS NOT NULL"))
+        return out
+
+    def shared_face_vectors(self) -> tuple[np.ndarray, np.ndarray]:
+        """(person ids, embeddings) of the imported faces of people known here (see sharing.py)."""
+        owners = self.uid_owners()
+        rows = [(owners[u], e) for u, e in self.conn.execute("SELECT uid, embedding FROM shared_faces ORDER BY id")
+                if u in owners]
+        if not rows:
+            return np.zeros(0, dtype=np.int64), np.zeros((0, 512), dtype=np.float32)
+        return (np.array([r[0] for r in rows], dtype=np.int64),
+                np.stack([np.frombuffer(r[1], dtype=np.float32) for r in rows]))
 
     def person_by_uid(self, uid: str) -> int | None:
         """The person with this permanent id, also one merged into someone else (then that someone)."""

@@ -237,6 +237,10 @@ uv run photo-embed faces off               # stop (keeps what was found)
 uv run photo-embed faces forget --yes      # delete all face data
 uv run photo-embed faces scan              # in the foreground, when the server isn't running
 uv run photo-embed faces import OTHER_DATA_DIR [--dry-run]   # names from another index
+uv run photo-embed faces export FILE --people "Venla, Kaisu" [--from Anna]   # what they look like, for family
+uv run photo-embed faces import FILE.pe-share.zip [--same NAME] [--separate NAME] [--dry-run]
+uv run photo-embed faces shared            # what family members' bundles brought here
+uv run photo-embed faces unshare Anna      # take it all away again
 ```
 
 `faces import` brings the people (names, notes, groups) and face labels from
@@ -246,10 +250,30 @@ folder; in a picture both have looked at, each label goes to the face at the
 same spot. Labels made here are never overwritten, so it can be run again
 after adding folders. `--dry-run` only tells what would change.
 
+**Sharing with family.** `faces export` writes what the chosen people look like
+to a small file (`.pe-share.zip`): the face vectors of their named faces and
+the year of each photo. It holds no photos, file names, times or places. A
+family member imports it into their own photo-embed, and from then on their
+Suggestions also offer these people for faces that look like them, to confirm
+as usual. Nothing is named without them. People are matched by a permanent id
+that every person has, so renaming doesn't matter. Someone new to that library is
+added without faces of their own. If the name is already someone else's there,
+the import waits until told whether they are the same person (`--same NAME`) or
+not (`--separate NAME`). A newer file from the same person replaces their earlier one, and
+`faces unshare` takes it all away again. Until 3 of someone's faces are named
+in a library, matches found only through shared faces stay suggestions and don't
+count as "probably them" in searches. Tried on copies of a real library, with names
+shared from even years and suggested for photos from odd years: 64–100 % of a
+person's faces got the right suggestion (97 % or more for four of six people);
+3 of 1,640 got a wrong one of the six names, 7 of 4,144 other people's faces got
+one of these names, and no strangers did. The file can recognise these people in any photo:
+send it only to family, in a safe way (encryption is planned). The format is
+described in [docs/sharing-format.md](docs/sharing-format.md).
+
 Every photo is looked at once (by content, so copies and moved files are not
 redone), after indexing. Each face gets its box, a detection score and an
 embedding in the database, and a small crop in `DATA/faces/`. Face data never
-leaves this computer. Model: InsightFace `buffalo_l` (detection + ArcFace),
+leaves this computer, unless you export what someone looks like (above). Model: InsightFace `buffalo_l` (detection + ArcFace),
 chosen with `scripts/faces_eval.py` on real photos; downloaded on first use
 (~280 MB); **its pretrained models are for non-commercial use only**. About 2–4
 photos per second on an M4.

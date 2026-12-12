@@ -1,6 +1,7 @@
 # Sharing face names within a family: a design note
 
-Status: proposal. Step 1 (permanent ids) is built; the rest is not. Roadmap item 6.
+Status: steps 1 and 2 are built (permanent ids; export and import of what people look like).
+The rest is a proposal. Roadmap item 6.
 
 Naming faces is the slowest part of setting photo-embed up, and in a family the same
 people appear in everyone's photos. This note describes a file format that lets family
@@ -195,8 +196,20 @@ write access to the photo folders, so it stays off by default.
    installation. Small, and everything else depends on it. `photo-embed faces import`
    (from another index) carries the ids over: a person new here keeps theirs, and one
    already here gets theirs as a second id.
-2. Export and import of "looks", with imported vectors feeding suggestions. The most
-   benefit for the least matching work.
+2. ✅ Export and import of "looks", with imported vectors feeding suggestions. The most
+   benefit for the least matching work. Built as `photo-embed faces export / import /
+   shared / unshare` (`sharing.py`). As built:
+   - A person in a bundle is matched by id. A person new to the library is added. One
+     whose name is someone else's here waits for `--same` / `--separate`; the faces wait too.
+   - Imported faces are stored per source (`share_sources`, `shared_people`,
+     `shared_faces`) and are only used for suggestions. A person's matches count as
+     "probably them" in searches once 3 of their faces are named in this library.
+   - A newer bundle from the same annotator replaces the earlier one. `unshare` removes
+     a source, the people it added (while they have no faces named here), and the
+     second ids it gave.
+   - Faces smaller than 40 px are not exported. `named` records carry no `how` yet.
+   - Not yet: face pictures, encryption, a button on the People page, and showing
+     where a suggestion came from.
 3. Decisions about photos, with exact and fallback photo matching. Tune the thresholds
    on real copies (messaging-app versions, resized exports).
 4. The other kinds of data (tags, captions, events, albums) as new record types.

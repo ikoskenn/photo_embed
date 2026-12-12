@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import time
+import zipfile
 from datetime import datetime
 from pathlib import Path
 
@@ -483,11 +484,17 @@ def cmd_faces(args) -> None:
     from .faces import MODEL, FaceModel, available, delete_crops, install_hint, scan_faces
 
     store = open_store(args)
+    if args.action in ("export", "shared", "unshare") or (
+            args.action == "import" and args.source and Path(args.source).expanduser().is_file()
+            and zipfile.is_zipfile(Path(args.source).expanduser())):
+        share_command(store, args)
+        return
     if args.action == "import":
         from .face_import import describe, import_faces
 
         if not args.source:
-            raise SystemExit("give the other index: photo-embed faces import PATH/index.sqlite [--dry-run]")
+            raise SystemExit("give the other index: photo-embed faces import PATH/index.sqlite [--dry-run], "
+                             "or a bundle a family member shared: photo-embed faces import FILE.pe-share.zip")
         src = Path(args.source).expanduser()
         if src.is_dir():
             src = src / "index.sqlite"
@@ -544,6 +551,54 @@ def cmd_faces(args) -> None:
     print(f"faces {'on' if store.faces_enabled() else 'off'}: {st['faces']} faces in {st['with_faces']} of "
           f"{st['scanned']} photos looked at; {st['pending']} photos to go"
           + ("" if available() else f"\n({install_hint()})"))
+
+
+def share_command(store, args) -> None:
+    """faces export / import (a bundle) / shared / unshare: what people look like, shared with family."""
+    from . import sharing
+
+    if args.action == "export":
+        names = [n.strip() for part in (args.people or []) for n in part.split(",") if n.strip()]
+        if not args.source or not names:
+            raise SystemExit('give a file and the people: photo-embed faces export FILE --people "Venla, Kaisu"')
+        out = Path(args.source).expanduser()
+        if not out.name.endswith(sharing.SUFFIX):
+            out = out.with_name(out.name + sharing.SUFFIX)
+        try:
+            done = sharing.export_looks(store, out, names, from_name=args.from_name)
+        except ValueError as e:
+            raise SystemExit(str(e))
+        print(f"{out}: what {len(done['people'])} people look like, from {done['sender']}")
+        for name, n in done["people"].items():
+            print(f"  {name}: {n} faces")
+        print("It holds face vectors and years only: no photos, places or file names. Still, it can recognise\n"
+              "these people in any photo: send it only to family, in a safe way.")
+    elif args.action == "import":
+        try:
+            stats = sharing.import_bundle(store, Path(args.source).expanduser(), same=args.same or [],
+                                          separate=args.separate or [], dry_run=args.dry_run)
+        except ValueError as e:
+            raise SystemExit(f"cannot import {args.source}: {e}")
+        print(sharing.describe_import(stats, args.dry_run))
+    elif args.action == "shared":
+        found = sharing.sources(store)
+        if not found:
+            print("nothing shared by others has been imported")
+        for src in found:
+            print(f"{src['name']} (id {src['annotator'][:10]}…, made {(src['exported_at'] or '')[:10]}):")
+            for p in src["people"]:
+                where = {"pending": "waiting: same as the one here or not?",
+                         "new": f"added here as {p['here']}" if p["here"] else "added here"}.get(
+                    p["status"], f"= {p['here']}" if p["here"] else "")
+                print(f"  {p['label']}: {p['faces']} faces  {where}")
+    elif args.action == "unshare":
+        if not args.source:
+            raise SystemExit("give whose import to take away: photo-embed faces unshare NAME (see `faces shared`)")
+        try:
+            name = sharing.forget_source(store, args.source)
+        except ValueError as e:
+            raise SystemExit(str(e))
+        print(f"took away everything imported from {name}")
 
 
 def cmd_settings(args) -> None:
@@ -782,11 +837,21 @@ def main(argv: list[str] | None = None) -> None:
     pt.set_defaults(func=cmd_stats)
 
     pfc = sub.add_parser("faces", parents=[common],
-                         help="finding faces: on, off, status, scan, forget, import (names from another index)")
-    pfc.add_argument("action", choices=["on", "off", "status", "scan", "forget", "import"])
-    pfc.add_argument("source", nargs="?", help="import: the other index (its index.sqlite or data folder)")
+                         help="finding faces: on, off, status, scan, forget, import (names from another index, "
+                              "or a bundle shared by family), export (what people look like, for family), "
+                              "shared (what was imported), unshare NAME")
+    pfc.add_argument("action", choices=["on", "off", "status", "scan", "forget", "import", "export", "shared",
+                                        "unshare"])
+    pfc.add_argument("source", nargs="?", help="import: the other index (its index.sqlite or data folder) or a "
+                                               ".pe-share.zip bundle; export: the file to write; unshare: whose")
     pfc.add_argument("--yes", action="store_true", help="confirm `forget`")
     pfc.add_argument("--dry-run", action="store_true", help="import: only tell what would change")
+    pfc.add_argument("--people", action="append", help='export: whose faces, e.g. "Venla, Kaisu"')
+    pfc.add_argument("--from", dest="from_name", help="export: your name as the family knows it (remembered)")
+    pfc.add_argument("--same", action="append", metavar="NAME",
+                     help="import a bundle: this name means the same person as the one here")
+    pfc.add_argument("--separate", action="append", metavar="NAME",
+                     help="import a bundle: this name is a different person from the one here")
     pfc.set_defaults(func=cmd_faces)
 
     pst = sub.add_parser("settings", parents=[common], help="library settings: show, or `sail-codes on|off`, `update-check on|off`")
