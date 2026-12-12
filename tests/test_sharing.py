@@ -217,7 +217,7 @@ def test_cli(tmp_path):
         if phrase:
             env["PHOTO_EMBED_SHARE_PASSPHRASE"] = phrase
         return subprocess.run([sys.executable, "-m", "photo_embed.cli", "faces", *args, "--data", str(store.data_dir)],
-                              capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
+                              capture_output=True, text=True, env=env, input="", timeout=120)   # a pipe: not a terminal (NUL is one on Windows)
 
     out = run(a, "export", str(tmp_path / "family"), "--people", "Venla", "--from", "Anna")
     assert out.returncode == 0 and "Venla: 3 faces" in out.stdout, out.stderr
