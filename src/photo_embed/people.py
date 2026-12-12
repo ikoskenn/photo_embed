@@ -196,8 +196,9 @@ class Probable:
     `by_hash` / `by_person`: only the "probably them" ones (PROBABLY_SIM), for search."""
 
     def __init__(self, by_face: dict[int, tuple[int, float, str]], not_searched: set[int] = frozenset(),
-                 faces_not_searched: set[int] = frozenset()):
+                 faces_not_searched: set[int] = frozenset(), decided: dict[int, int] | None = None):
         self.by_face = by_face                      # face id -> (person id, similarity, content hash)
+        self.decided = decided or {}                # face id -> share source: named so by a family member
         self.by_hash: dict[str, dict[int, float]] = {}
         self.by_person: dict[int, set[str]] = defaultdict(set)
         for fid, (pid, sim, h) in by_face.items():
@@ -262,12 +263,12 @@ DECIDED_SIM = 0.99   # shown for a face a family member named on the same photo
 def _with_decisions(by_face: dict, sugg: Suggester, hashes: dict, not_searched: set[int]) -> Probable:
     """Faces family members named on photos they share with this library: suggested as they named them
     (before any look-alike), unless someone here said it isn't them. Suggestions only: not searched."""
-    decided = set()
-    for fid, (pid, _) in sugg.decided.items():
+    decided = {}
+    for fid, (pid, source) in sugg.decided.items():
         if fid in hashes and pid not in sugg.rejects.get(fid, ()):
             by_face[fid] = (pid, DECIDED_SIM, hashes[fid])
-            decided.add(fid)
-    return Probable(by_face, not_searched, decided)
+            decided[fid] = source
+    return Probable(by_face, not_searched, set(decided), decided)
 
 
 def probable(store) -> Probable:

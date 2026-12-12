@@ -589,6 +589,32 @@ def forget_source(store, which: str) -> str:
     return src["name"]
 
 
+def origins(store) -> tuple[dict[int, str], dict[int, str]]:
+    """Where suggestions come from, to show it: ({share source id: their name}, {person id: "Anna, Bert"}
+    for people known here mostly from what others shared: fewer than MIN_OWN_FOR_SEARCH faces named here)."""
+    from .people import MIN_OWN_FOR_SEARCH
+
+    names = dict(store.conn.execute("SELECT id, name FROM share_sources"))
+    if not names:
+        return {}, {}
+    owners = store.uid_owners()
+    own = dict(store.conn.execute("SELECT person_id, count(*) FROM faces WHERE status = 'named' GROUP BY person_id"))
+    by_person: dict[int, set[str]] = {}
+    for uid, src in store.conn.execute("SELECT DISTINCT uid, source_id FROM shared_faces"):
+        pid = owners.get(uid)
+        if pid is not None and own.get(pid, 0) < MIN_OWN_FOR_SEARCH:
+            by_person.setdefault(pid, set()).add(names[src])
+    return names, {pid: ", ".join(sorted(v)) for pid, v in by_person.items()}
+
+
+def origin(probable, names: dict[int, str], people: dict[int, str], face_id: int, person_id: int) -> str | None:
+    """Who a suggestion of `person_id` for this face comes from, if from a family member."""
+    src = probable.decided.get(face_id) if probable is not None else None
+    if src is not None and src in names:
+        return names[src]
+    return people.get(person_id)
+
+
 def describe_import(stats: dict, dry_run: bool) -> str:
     would = "would be " if dry_run else ""
     lines = [f"From {stats['sender']} ({(stats['created_at'] or '')[:10]})"

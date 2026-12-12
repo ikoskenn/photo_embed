@@ -217,7 +217,7 @@ def test_suggestions_and_photo_faces(client_factory, env):
     store.label_faces(named, "named", anna)
     store.commit()
     sg = c.get("/api/people/suggestions").json()
-    assert sg["people"] == [dict(id=anna, name="Anna", count=1, cover=new[0])]
+    assert sg["people"] == [dict(id=anna, name="Anna", count=1, cover=new[0], **{"from": None})]
     assert [f["id"] for f in c.get(f"/api/people/{anna}/suggestions").json()["faces"]] == [new[0]]
     pf = c.get(f"/api/photos/{img}/faces").json()["faces"]
     assert [(f["id"], (f["suggest"] or {}).get("name")) for f in pf] == [(new[0], "Anna"), (new[1], None)]
@@ -414,3 +414,69 @@ def test_people_api_with_shared_faces_only(client_factory, env):
     assert c.get(f"/api/people/{pid}/suggestions").json()["total"] == 1
     for part in ("faces", "profile"):
         assert c.get(f"/api/people/{pid}/{part}").status_code == 200
+
+
+def test_sharing_api(client_factory, env):
+    """The Sharing tab: export + download, upload + check + import, the list, unshare; this computer only."""
+    import numpy as np
+
+    from photo_embed import faces, sharing
+    from photo_embed.store import Store
+
+    make, _ = client_factory
+    tmp, photos, data, store = env
+    local, remote = make(), make(host="192.168.0.10", base="http://photos.lan")
+    H = {"X-Photo-Embed": "1"}
+
+    def vec(k, seed):
+        v = np.zeros(512, dtype=np.float32)
+        v[k] = 1
+        v += np.random.default_rng(seed).normal(0, 0.02, 512).astype(np.float32)
+        return v / np.linalg.norm(v)
+
+    (bert_face,) = store.put_faces("h0", faces.MODEL, [((0.1, 0.1, 0.5, 0.5), 0.9, vec(0, 1))])
+    store.put_faces("h1", faces.MODEL, [((0.1, 0.1, 0.5, 0.5), 0.9, vec(3, 2))])   # looks like their Venla
+    bert = store.person_id("Bert")
+    store.label_faces([bert_face], "named", bert)
+    store.commit()
+    other = Store(tmp / "other" / "index.sqlite")
+    for k in range(3):
+        (fid,) = other.put_faces(f"o{k}", faces.MODEL, [((0.1, 0.1, 0.5, 0.5), 0.9, vec(3, 10 + k))])
+        other.label_faces([fid], "named", other.person_id("Venla"))
+    other.commit()
+    bundle = tmp / "venla.pe-share.zip.age"
+    sharing.export_looks(other, bundle, ["Venla"], from_name="Anna", passphrase="our long phrase")
+
+    assert remote.get("/api/sharing").status_code == 403
+    assert remote.post("/api/sharing/upload", content=b"x", headers=H).status_code == 403
+    assert remote.post("/api/sharing/export", json={"person_ids": [bert]}, headers=H).status_code == 403
+    assert remote.get("/api/people").json()["can_manage"] is False
+    assert local.get("/api/people").json()["can_manage"] is True
+
+    up = local.post("/api/sharing/upload", content=bundle.read_bytes(), headers=H).json()
+    assert up["encrypted"] is True
+    r = local.post("/api/sharing/import", json={"token": up["token"]}, headers=H)
+    assert r.status_code == 400 and "passphrase" in r.json()["detail"]
+    r = local.post("/api/sharing/import", json={"token": up["token"], "passphrase": "our long phrase"}, headers=H).json()
+    assert r["new"] == ["Venla"] and "would be added" in r["text"]
+    assert local.get("/api/sharing").json()["sources"] == []                        # only a check so far
+    r = local.post("/api/sharing/import", json={"token": up["token"], "passphrase": "our long phrase", "dry_run": False},
+                   headers=H).json()
+    assert r["faces"] == 3
+    src = local.get("/api/sharing").json()["sources"]
+    assert [(s["name"], [p["label"] for p in s["people"]]) for s in src] == [("Anna", ["Venla"])]
+    sugg = local.get("/api/people/suggestions").json()["people"]
+    assert [(p["name"], p["from"]) for p in sugg] == [("Venla", "Anna")]
+    assert {p["name"]: p["from"] for p in local.get("/api/people").json()["people"]} == {"Bert": None, "Venla": "Anna"}
+
+    out = local.post("/api/sharing/export", json={"person_ids": [bert], "from_name": "Carl"}, headers=H).json()
+    assert out["people"] == {"Bert": 1} and out["filename"].startswith("carl-") and out["filename"].endswith(".age")
+    url = f"/api/sharing/export/{out['token']}/{out['filename']}"
+    assert remote.get(url).status_code == 403
+    got = local.get(url)
+    assert got.status_code == 200 and got.content.startswith(sharing.AGE_MAGIC)
+    assert "attachment" in got.headers["content-disposition"]
+    assert local.get(f"/api/sharing/export/{'0' * 32}/x.pe-share.zip").status_code == 404
+
+    assert local.delete(f"/api/sharing/sources/{src[0]['id']}", headers=H).json()["forgotten"] == "Anna"
+    assert [p["name"] for p in local.get("/api/people").json()["people"]] == ["Bert"]

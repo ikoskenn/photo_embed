@@ -222,8 +222,10 @@ write access to the photo folders, so it stays off by default.
      second ids it gave.
    - Faces smaller than 40 px are not exported. `named` records carry no `how` yet.
    - Encrypted by default with a made-up passphrase (see Privacy).
-   - Not yet: face pictures, a button on the People page, and showing where a
-     suggestion came from.
+   - The People page has a Sharing tab (on the computer running photo-embed
+     only): export, import with the same/separate questions, the list of
+     imports with Unshare. Suggestions from shared data say whose they are.
+   - Not yet: face pictures.
 3. ✅ Decisions about photos, with exact and fallback photo matching. Built as
    `faces export --photos` and `faces import [--trust]`. As built:
    - Exported: `named` and `not` decisions for the chosen people, with the photo keys

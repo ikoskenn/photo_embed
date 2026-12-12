@@ -107,6 +107,20 @@
   #flip.open { display: flex; }
   #flip img { width: min(60vh, 80vw); height: min(60vh, 80vw); object-fit: cover; border-radius: 14px; }
   #flip .date { font-size: 20px; }
+  .share { max-width: 900px; }
+  .share section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; margin: 0 0 16px; }
+  .share h2 { font-size: 15px; margin: 0 0 6px; }
+  .picklist { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 2px 12px; max-height: 260px;
+              overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin: 8px 0; }
+  .picklist label { display: flex; gap: 6px; align-items: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .picklist .k { margin-left: auto; }
+  .phrase { font: 600 22px ui-monospace, monospace; letter-spacing: .06em; padding: 8px 12px; border: 1px dashed var(--accent);
+            border-radius: 8px; display: inline-block; margin: 6px 0; user-select: all; }
+  .share pre { white-space: pre-wrap; font: 13px/1.5 ui-monospace, monospace; background: var(--bg); border-radius: 8px;
+               padding: 8px 10px; margin: 8px 0; }
+  .share .src { border-top: 1px solid var(--line); padding: 8px 0; }
+  .share .src:first-of-type { border-top: 0; }
+  .from { color: var(--accent); font-size: 12px; }
   @media (max-width: 700px) {
     header { position: static; padding: 8px 10px; gap: 6px 10px; }
     header h1 { font-size: 15px; }
@@ -127,7 +141,7 @@
   <h1>People</h1>
   <a href="/">← Search</a>
   <span class="tabs"><button id="tabName">Name faces</button> <button id="tabSugg">Suggestions</button>
-    <button id="tabPeople">People</button></span>
+    <button id="tabPeople">People</button> <button id="tabShare" hidden title="Share face names with family members">Sharing</button></span>
   <span class="counts" id="counts"></span>
 </header>
 <main id="main"></main>
@@ -166,8 +180,9 @@ function faceHtml(f, sel, who, sim) {
   return `<div class="face${sel ? " sel" : ""}" data-id="${f.id}">
     <img src="/faces/crop/${f.id}" loading="lazy" alt="">
     <button class="zoom" data-zoom="${f.id}" title="Show the photo">🔍</button>
-    <div class="meta"><span>${esc(month(f.taken))}</span><span>${sim != null ? `<span title="similarity">${sim.toFixed(2)}</span>`
-      : f.px ? f.px + " px" : ""}</span></div>
+    <div class="meta"><span>${esc(month(f.taken))}</span><span>${f.from ? `<span class="from" title="suggested from what ${
+      esc(f.from)} shared${sim != null ? ` (similarity ${sim.toFixed(2)})` : ""}">${esc(f.from)}</span>`
+      : sim != null ? `<span title="similarity">${sim.toFixed(2)}</span>` : f.px ? f.px + " px" : ""}</span></div>
     ${who ? `<div class="who" title="${esc(who)}">${esc(who)}?</div>` : ""}</div>`;
 }
 function wireFaces(root, faces) {
@@ -198,6 +213,7 @@ $("#photo").onclick = () => $("#photo").classList.remove("open");
 async function loadPeople() {
   const d = await api("/api/people");
   st.people = d.people; st.counts = d.counts; st.groups = d.groups || []; st.splits = d.splits || 0;
+  $("#tabShare").hidden = !d.can_manage;
   $("#names").innerHTML = d.people.map(p => `<option value="${esc(p.name)}">`).join("");
   $("#groupNames").innerHTML = st.groups.map(g => `<option value="${esc(g.name)}">`).join("");
   $("#counts").textContent = countsText(d.counts);
@@ -374,7 +390,7 @@ async function showPeople(refetch = true) {
     <div class="person" data-id="${p.id}">${p.cover ? `<img src="/faces/crop/${p.cover}" loading="lazy" alt="">` : "<img alt=\"\">"}
       <div class="n">${esc(p.name)}</div>${p.note ? `<div class="note" title="${esc(p.note)}">${esc(p.note)}</div>` : ""}
       ${p.groups.length ? `<div class="gchips">${p.groups.map(g => `<span class="gchip">${esc(g)}</span>`).join("")}</div>` : ""}
-      <div class="c">${p.faces} photos${years(p) ? ` · ${years(p)}` : ""}</div></div>`).join("")}</div>`;
+      <div class="c">${p.faces} photos${years(p) ? ` · ${years(p)}` : ""}${p.from ? ` · <span class="from">shared by ${esc(p.from)}</span>` : ""}</div></div>`).join("")}</div>`;
   document.querySelectorAll(".person").forEach(el => el.onclick = () => showPerson(+el.dataset.id));
   document.querySelectorAll("[data-filter]").forEach(b => b.onclick = () => { st.filter = b.dataset.filter || null; showPeople(false); });
   if ($("#toSplits")) $("#toSplits").onclick = e => { e.preventDefault(); showSplits(); };
@@ -587,7 +603,8 @@ async function showSuggestions() {
       (${d.total} in all). New photos show up here as their faces are found.</div>
     <div class="people">${d.people.map(p => `
     <div class="person" data-id="${p.id}"><img src="/faces/crop/${p.cover}" loading="lazy" alt="">
-      <div class="n">${esc(p.name)}?</div><div class="c">${p.count} faces to check</div></div>`).join("")}</div>`;
+      <div class="n">${esc(p.name)}?</div><div class="c">${p.count} faces to check${
+        p.from ? ` · <span class="from">from ${esc(p.from)}</span>` : ""}</div></div>`).join("")}</div>`;
   document.querySelectorAll(".person").forEach(el => el.onclick = () => showPersonSuggestions(+el.dataset.id));
 }
 
@@ -636,19 +653,159 @@ async function showPersonSuggestions(id) {
   $("#confirmRest").onclick = () => confirmFaces(true);
 }
 
+// ---- sharing with family (only on the computer running photo-embed) ---------------------
+
+async function showSharing() {
+  st.tab = "share"; st.person = null; tabs();
+  const d = await api("/api/sharing");
+  const people = [...st.people].filter(p => p.faces).sort((a, b) => b.faces - a.faces);
+  $("#main").innerHTML = `<div class="share">
+  <section>
+    <h2>Share with family</h2>
+    <div class="sub">Makes a file with what the people you choose look like: the face vectors of their named faces and
+      the year of each photo. No photos, file names, times or places. A family member imports it into their own
+      photo-embed, and their suggestions then offer these people too. The file can recognise these people in any photo:
+      share it only with family, and ask the adults first.</div>
+    <div class="bar"><label>Your name, as they know you <input type="text" id="shFrom" value="${esc(d.from_name)}"></label></div>
+    <div class="bar"><input type="text" id="shFilter" placeholder="Find a name…" style="min-width:180px">
+      <button id="shAll">All shown</button><button id="shNone">None</button><span class="sub" id="shCount"></span></div>
+    <div class="picklist" id="shPeople">${people.map(p => `<label title="${esc(p.name)}"><input type="checkbox" value="${p.id}">
+      ${esc(p.name)} <span class="k">${p.faces}</span></label>`).join("")}</div>
+    <label><input type="checkbox" id="shPhotos"> Also which faces on which photos are them, so their copies of the same photos
+      get the names (adds those photos' times, cameras and fingerprints)</label><br>
+    <label><input type="checkbox" id="shEncrypt" checked> Encrypt with a passphrase (recommended; turn off only between
+      your own computers)</label>
+    <div class="bar"><button class="primary" id="shExport">Make the file</button></div>
+    <div id="shDone"></div>
+  </section>
+  <section>
+    <h2>Import from family</h2>
+    <div class="sub">A file a family member made with “Share with family” (<code>.pe-share.zip.age</code>). Their names
+      become suggestions here, to confirm as usual: nothing is named without you, unless you choose to trust them.</div>
+    <div class="bar"><input type="file" id="imFile" accept=".age,.zip"></div>
+    <div id="imStep"></div>
+  </section>
+  <section>
+    <h2>Imported</h2>
+    <div id="imported">${sourcesHtml(d.sources)}</div>
+  </section></div>`;
+
+  const boxes = () => [...document.querySelectorAll("#shPeople input")];
+  const count = () => { $("#shCount").textContent = `${boxes().filter(b => b.checked).length} chosen`; };
+  boxes().forEach(b => b.onchange = count); count();
+  $("#shFilter").oninput = () => {
+    const q = $("#shFilter").value.trim().toLowerCase();
+    document.querySelectorAll("#shPeople label").forEach(l => l.hidden = q && !l.title.toLowerCase().includes(q));
+  };
+  const shown = () => boxes().filter(b => !b.closest("label").hidden);
+  $("#shAll").onclick = () => { shown().forEach(b => b.checked = true); count(); };
+  $("#shNone").onclick = () => { boxes().forEach(b => b.checked = false); count(); };
+  $("#shExport").onclick = () => act(async () => {
+    const ids = boxes().filter(b => b.checked).map(b => +b.value);
+    if (!ids.length) throw new Error("Choose the people to share.");
+    const r = await post("/api/sharing/export", { person_ids: ids, photos: $("#shPhotos").checked,
+                                                   from_name: $("#shFrom").value.trim() || null, encrypt: $("#shEncrypt").checked });
+    const url = `/api/sharing/export/${r.token}/${encodeURIComponent(r.filename)}`;
+    $("#shDone").innerHTML = `<div class="sub">${Object.entries(r.people).map(([n, k]) => `${esc(n)}: ${k} faces`).join(" · ")}${
+        r.photos ? ` · ${r.photos} photos` : ""}</div>
+      <div class="bar"><a href="${url}" download="${esc(r.filename)}"><button class="primary">Download ${esc(r.filename)}</button></a>
+        <span class="sub">(kept for an hour)</span></div>
+      ${r.passphrase ? `<div>Passphrase:</div><div class="phrase">${esc(r.passphrase)}</div>
+        <div class="sub">Tell it to them another way than the file: a call, or another app. It isn't shown again.</div>`
+        : `<div class="warnbox">Not encrypted: don't send it through email or a cloud drive as it is.</div>`}`;
+  });
+
+  $("#imFile").onchange = () => act(async () => {
+    const f = $("#imFile").files[0];
+    if (!f) return;
+    $("#imStep").innerHTML = `<div class="sub">Reading…</div>`;
+    const up = await api("/api/sharing/upload", { method: "POST", body: f, headers: { "Content-Type": "application/octet-stream" } });
+    importStep(up, {});
+  });
+  wireSources();
+}
+
+function sourcesHtml(sources) {
+  if (!sources.length) return `<div class="sub">Nothing imported yet.</div>`;
+  return sources.map(s => `<div class="src"><b>${esc(s.name)}</b> <span class="sub">made ${esc((s.exported_at || "").slice(0, 10))}${
+      s.decisions ? ` · decisions about faces on ${s.photos} of your photos` : ""}${s.applied ? ` · ${s.applied} faces named from them` : ""}</span>
+      <button class="danger" data-unshare="${s.id}" data-name="${esc(s.name)}" style="float:right">Unshare</button>
+      <div class="sub">${s.people.map(p => `${esc(p.label)} (${p.faces})${p.status === "pending" ? " – waiting: same person as yours or not?"
+        : p.here && p.here !== p.label ? ` = ${esc(p.here)}` : ""}`).join(" · ")}</div></div>`).join("");
+}
+
+function wireSources() {
+  document.querySelectorAll("[data-unshare]").forEach(b => b.onclick = () => act(async () => {
+    if (!confirm(`Take away everything imported from ${b.dataset.name}? People it added (if you haven't named any of
+their faces here) and names it gave go too.`)) return;
+    await api(`/api/sharing/sources/${b.dataset.unshare}`, { method: "DELETE" });
+    await loadPeople();
+    showSharing();
+  }));
+}
+
+async function importStep(up, choice) {
+  const phrase = $("#imPhrase") ? $("#imPhrase").value : choice.passphrase;
+  const body = { token: up.token, passphrase: phrase || null, same: choice.same || [], separate: choice.separate || [],
+                 trust: !!choice.trust, dry_run: true };
+  let r;
+  try { r = await post("/api/sharing/import", body); }
+  catch (e) {
+    $("#imStep").innerHTML = (up.encrypted ? `<div class="bar"><label>Passphrase (from the sender)
+        <input type="text" id="imPhrase" autocomplete="off" spellcheck="false" value="${esc(phrase || "")}"></label>
+        <button class="primary" id="imCheck">Open</button></div>` : "")
+      + (phrase || !up.encrypted ? `<div class="warnbox">${esc(e.message)}</div>` : "");
+    if ($("#imCheck")) {
+      $("#imCheck").onclick = () => importStep(up, { ...choice, passphrase: $("#imPhrase").value });
+      $("#imPhrase").onkeydown = ev => { if (ev.key === "Enter") $("#imCheck").click(); };
+      $("#imPhrase").focus();
+    }
+    return;
+  }
+  const pending = r.pending || [];
+  const text = r.text.replace(/\n\s*waiting for you[\s\S]*?(?=\n  \S|\n\S|$)/, "").replace(/; --trust would[^\n]*/, "")
+                     .replace(/\nSuggestions \(People page\)[^\n]*/, "");
+  $("#imStep").innerHTML = `<pre>${esc(text)}</pre>
+    ${pending.length ? `<div class="sub">These names are someone else's here too. The same person?</div>
+      ${pending.map((n, i) => `<div class="bar"><b>${esc(n)}</b>
+        <label><input type="radio" name="pend${i}" value="same"> the same as my ${esc(n)}</label>
+        <label><input type="radio" name="pend${i}" value="separate"> someone else (added as “${esc(n)} (${esc(r.sender)})”)</label>
+        <label><input type="radio" name="pend${i}" value="" checked> decide later</label></div>`).join("")}` : ""}
+    ${r.decisions ? `<label><input type="checkbox" id="imTrust"${choice.trust ? " checked" : ""}> Trust ${esc(r.sender)}'s names on
+      your photos: name those faces directly (only faces you haven't named), instead of suggesting them</label>` : ""}
+    <div class="bar"><button class="primary" id="imGo">Import</button></div>`;
+  $("#imGo").onclick = () => act(async () => {
+    const same = [], separate = [];
+    pending.forEach((n, i) => {
+      const v = (document.querySelector(`input[name=pend${i}]:checked`) || {}).value;
+      if (v === "same") same.push(n); else if (v === "separate") separate.push(n);
+    });
+    const done = await post("/api/sharing/import", { ...body, same, separate, trust: !!($("#imTrust") && $("#imTrust").checked),
+                                                     dry_run: false });
+    await loadPeople();
+    const d = await api("/api/sharing");
+    $("#imported").innerHTML = sourcesHtml(d.sources); wireSources();
+    $("#imStep").innerHTML = `<pre>${esc(done.text.replace(/; --trust would[^\n]*/, "").replace(/\nSuggestions \(People page\)[^\n]*/, ""))}</pre><div class="sub">See the <a href="#suggestions">Suggestions</a> tab.</div>`;
+    $("#imFile").value = "";
+  });
+}
+
 function tabs() {
   const hash = st.tab === "people" ? (st.person ? `#person=${st.person.id}` : st.splitsView ? "#splits" : "#people")
              : st.tab === "sugg" ? (st.person ? `#suggest=${st.person.id}` : "#suggestions")
+             : st.tab === "share" ? "#sharing"
              : (st.offset ? `#name=${st.offset}` : "#name");
   const sameTab = location.hash.split("=")[0] === hash.split("=")[0];
   if (location.hash !== hash) history[sameTab ? "replaceState" : "pushState"](null, "", hash);
   $("#tabName").classList.toggle("on", st.tab === "name");
   $("#tabPeople").classList.toggle("on", st.tab === "people");
   $("#tabSugg").classList.toggle("on", st.tab === "sugg");
+  $("#tabShare").classList.toggle("on", st.tab === "share");
 }
 $("#tabName").onclick = () => { st.offset = 0; showNaming(); };
 $("#tabPeople").onclick = () => showPeople();
 $("#tabSugg").onclick = () => showSuggestions();
+$("#tabShare").onclick = () => showSharing();
 document.addEventListener("keydown", e => {
   if (e.key === "Escape") {
     if ($("#photo").classList.contains("open")) { $("#photo").classList.remove("open"); return; }
@@ -663,6 +820,7 @@ function route() {
   const sg = location.hash.match(/^#suggest=(\d+)/);
   if (sg) return showPersonSuggestions(+sg[1]);
   if (location.hash === "#suggestions") return showSuggestions();
+  if (location.hash === "#sharing") return showSharing();
   if (location.hash === "#people" || !location.hash && PHONE) return showPeople();   // a phone: browse first
   if (location.hash === "#splits") return showSplits();
   st.offset = +(location.hash.match(/^#name=(\d+)/) || [0, 0])[1];

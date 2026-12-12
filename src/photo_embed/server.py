@@ -91,6 +91,22 @@ class FacesIn(BaseModel):
     enabled: bool
 
 
+class ShareExportIn(BaseModel):
+    person_ids: list[int]
+    photos: bool = False
+    from_name: str | None = None
+    encrypt: bool = True
+
+
+class ShareImportIn(BaseModel):
+    token: str
+    passphrase: str | None = None
+    same: list[str] = []
+    separate: list[str] = []
+    trust: bool = False
+    dry_run: bool = True
+
+
 class SettingsIn(BaseModel):
     sail_codes: bool | None = None
     update_check: bool | None = None
@@ -215,7 +231,8 @@ def create_app(cfg: ServerConfig) -> FastAPI:
             extra = timing.summary(spans)
             print(f"slow: {request.method} {path} {took:.2f}s" + (f" ({extra})" if extra else ""), flush=True)
         if (request.method != "GET" and response.status_code < 400
-                and (path.startswith("/api/people") or path.startswith("/api/faces"))):
+                and (path.startswith("/api/people") or path.startswith("/api/faces")
+                     or path.startswith("/api/sharing"))):
             from .people import warm
             warm(db_path)
         return response
@@ -751,16 +768,127 @@ def create_app(cfg: ServerConfig) -> FastAPI:
         info = s.face_info(ids)
         return [info[int(i)] for i in ids if int(i) in info]
 
+    # ---- sharing with family (sharing.py): only on this computer ------------------------------
+
+    share_dir = cfg.data_dir / "sharing-tmp"   # files made for download / uploaded for import, briefly
+    SHARE_KEEP = 3600
+    SHARE_MAX_UPLOAD = 256 * 1024 * 1024
+
+    def share_file(token: str, suffix: str) -> Path:
+        if not (len(token) == 32 and all(c in "0123456789abcdef" for c in token)):
+            raise HTTPException(404, "no such file")
+        return share_dir / f"{token}.{suffix}"
+
+    def share_tidy() -> None:
+        share_dir.mkdir(exist_ok=True)
+        for f in share_dir.iterdir():
+            try:
+                if time.time() - f.stat().st_mtime > SHARE_KEEP:
+                    f.unlink()
+            except OSError:
+                pass
+
+    @app.get("/api/sharing")
+    def sharing_state(request: Request):
+        """What was imported from family members, and the name this library's exports are signed with."""
+        require_local(request)
+        from . import sharing
+        s = store()
+        return dict(sources=sharing.sources(s), from_name=sharing.share_name(s))
+
+    @app.post("/api/sharing/export")
+    def sharing_export(request: Request, body: ShareExportIn):
+        """Make a bundle of what these people look like (and with `photos`, the decisions about their faces
+        on photos) for download; encrypted with a made-up passphrase unless `encrypt` is off."""
+        require_local(request)
+        from . import sharing
+        s = store()
+        people = [s.person(int(i)) for i in body.person_ids]
+        if not people or None in people:
+            raise HTTPException(400, "choose the people to share")
+        share_tidy()
+        token = secrets.token_hex(16)
+        phrase = sharing.new_passphrase() if body.encrypt else None
+        try:
+            done = sharing.export_looks(s, share_file(token, "out"), [p["name"] for p in people],
+                                        from_name=body.from_name, passphrase=phrase, photos=body.photos)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        slug = "".join(c if c.isalnum() else "-" for c in done["sender"].lower()).strip("-") or "faces"
+        name = f"{slug}-{time.strftime('%Y-%m-%d')}{sharing.SUFFIX}" + (".age" if phrase else "")
+        return dict(token=token, filename=name, passphrase=phrase, people=done["people"], photos=done["photos"],
+                    sender=done["sender"])
+
+    @app.get("/api/sharing/export/{token}/{filename}")
+    def sharing_download(request: Request, token: str, filename: str):
+        require_local(request)
+        path = share_file(token, "out")
+        if not path.exists() or not filename.endswith((".pe-share.zip", ".pe-share.zip.age")) or "/" in filename:
+            raise HTTPException(404, "no such file (they are kept for an hour)")
+        return FileResponse(path, media_type="application/octet-stream", filename=filename,
+                            headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/sharing/upload")
+    async def sharing_upload(request: Request):
+        """A bundle to import, as the request body; kept briefly for the import steps that follow."""
+        require_local(request)
+        from .sharing import AGE_MAGIC
+        share_tidy()
+        data = bytearray()
+        async for chunk in request.stream():
+            data += chunk
+            if len(data) > SHARE_MAX_UPLOAD:
+                raise HTTPException(413, "that file is far too big for a shared-faces file")
+        token = secrets.token_hex(16)
+        share_file(token, "in").write_bytes(bytes(data))
+        return dict(token=token, encrypted=bytes(data[:len(AGE_MAGIC)]) == AGE_MAGIC)
+
+    @app.post("/api/sharing/import")
+    def sharing_import(request: Request, body: ShareImportIn):
+        """Import an uploaded bundle: first with dry_run (what would happen, which names wait for a
+        decision), then for real."""
+        require_local(request)
+        from . import sharing
+        path = share_file(body.token, "in")
+        if not path.exists():
+            raise HTTPException(404, "the file is no longer here: choose it again")
+        s = store()
+        try:
+            stats = sharing.import_bundle(s, path, same=body.same, separate=body.separate, dry_run=body.dry_run,
+                                          passphrase=body.passphrase, trust=body.trust)
+        except sharing.NeedsPassphrase as e:
+            raise HTTPException(400, str(e))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        if not body.dry_run:
+            path.unlink(missing_ok=True)
+        stats["text"] = sharing.describe_import(stats, body.dry_run)
+        return stats
+
+    @app.delete("/api/sharing/sources/{source_id}")
+    def sharing_forget(request: Request, source_id: int):
+        """Take away everything imported from this family member."""
+        require_local(request)
+        from . import sharing
+        s = store()
+        row = s.conn.execute("SELECT annotator FROM share_sources WHERE id = ?", (source_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "nothing imported from them")
+        return dict(forgotten=sharing.forget_source(s, row[0]))
+
     @app.get("/api/people")
-    def people_list():
+    def people_list(request: Request):
         s = store()
         from .profile import covers
+        from .sharing import origins
 
         people = s.people()
         cover = covers(s)                         # a good, recent face (see facequality)
+        _, shared_from = origins(s)
         for p in people:
             p["cover"] = cover.get(p["id"], p["cover"])
-        return dict(people=people, counts=s.face_counts(), enabled=s.faces_enabled(),
+            p["from"] = shared_from.get(p["id"])
+        return dict(people=people, counts=s.face_counts(), enabled=s.faces_enabled(), can_manage=is_local(request),
                     groups=[dict(name=g, count=n) for g, n in s.person_groups()],
                     splits=sum(1 for x in s.name_splits() if not x["conflict"]))
 
@@ -794,6 +922,8 @@ def create_app(cfg: ServerConfig) -> FastAPI:
         page = groups[max(0, offset): max(0, offset) + max(1, min(limit, 100))]
         sugg = Suggester.load(s) if page else None
         names = {p["id"]: p["name"] for p in s.people()} if page else {}
+        from .sharing import origins
+        _, shared_from = origins(s) if page else ({}, {})
         out = []
         for g in page:
             show = g[: max(1, min(shown, 200))]
@@ -801,7 +931,7 @@ def create_app(cfg: ServerConfig) -> FastAPI:
             if sugg is not None:
                 hit = sugg.best(s.face_embeddings(show[:20]), face_ids=show[:20])
                 if hit:
-                    best = dict(id=hit[0], name=names.get(hit[0]), sim=round(hit[1], 3))
+                    best = dict(id=hit[0], name=names.get(hit[0]), sim=round(hit[1], 3), **{"from": shared_from.get(hit[0])})
             out.append(dict(size=len(g), faces=faces_json(s, show), suggest=best))
         return dict(groups=out, total=len(groups), small=n_small, hidden=hidden,
                     singles=sum(len(g) == 1 for g in groups), counts=s.face_counts())
@@ -811,9 +941,13 @@ def create_app(cfg: ServerConfig) -> FastAPI:
         """The faces in a photo: who they are, or who they look like."""
         from .people import probable
 
+        from .sharing import origin, origins
+
         s = store()
         ids = s.faces_in_image(image_id)
-        guess = probable(s).by_face if ids else {}
+        prob = probable(s) if ids else None
+        guess = prob.by_face if ids else {}
+        sources, shared_from = origins(s) if ids else ({}, {})
         names = dict(s.person_names())
         notes = dict(s.conn.execute("SELECT id, note FROM people WHERE note IS NOT NULL"))
         out = []
@@ -821,7 +955,8 @@ def create_app(cfg: ServerConfig) -> FastAPI:
             f["name"] = names.get(f["person_id"]) if f["status"] == "named" else None
             f["note"] = notes.get(f["person_id"]) if f["status"] == "named" else None
             g = guess.get(f["id"]) if f["status"] is None else None
-            f["suggest"] = dict(id=g[0], name=names.get(g[0]), sim=g[1], probable=g[1] >= PROBABLY_SIM) if g else None
+            f["suggest"] = dict(id=g[0], name=names.get(g[0]), sim=g[1], probable=g[1] >= PROBABLY_SIM,
+                                **{"from": origin(prob, sources, shared_from, f["id"], g[0])}) if g else None
             out.append(f)
         return dict(faces=out, enabled=s.faces_enabled())
 
@@ -830,16 +965,25 @@ def create_app(cfg: ServerConfig) -> FastAPI:
         """People with unnamed faces that look like them (to confirm), most first."""
         from .people import probable
 
+        from .sharing import origin, origins
+
         s = store()
+        prob = probable(s)
+        sources, shared_from = origins(s)
         counts: dict[int, list] = {}
-        for fid, (pid, sim, _) in probable(s).by_face.items():
+        froms: dict[int, set[str]] = {}
+        for fid, (pid, sim, _) in prob.by_face.items():
             c = counts.setdefault(pid, [0, fid, sim])
             c[0] += 1
             if sim > c[2]:
                 c[1], c[2] = fid, sim
+            who = origin(prob, sources, shared_from, fid, pid)
+            if who:
+                froms.setdefault(pid, set()).update(who.split(", "))
         names = dict(s.person_names())
-        people = [dict(id=pid, name=names[pid], count=n, cover=cover) for pid, (n, cover, _) in counts.items()
-                  if pid in names]
+        people = [dict(id=pid, name=names[pid], count=n, cover=cover,
+                       **{"from": ", ".join(sorted(froms[pid])) if pid in froms else None})
+                  for pid, (n, cover, _) in counts.items() if pid in names]
         return dict(people=sorted(people, key=lambda p: -p["count"]), total=sum(p["count"] for p in people))
 
     @app.get("/api/people/{person_id}/suggestions")
@@ -851,10 +995,15 @@ def create_app(cfg: ServerConfig) -> FastAPI:
         person = s.person(person_id)
         if person is None:
             raise HTTPException(404, "no such person")
-        sims = dict(probable(s).for_person(person_id))
+        from .sharing import origin, origins
+
+        prob = probable(s)
+        sources, shared_from = origins(s)
+        sims = dict(prob.for_person(person_id))
         faces = faces_json(s, list(sims))
         for f in faces:
             f["sim"] = sims[f["id"]]
+            f["from"] = origin(prob, sources, shared_from, f["id"], person_id)
         faces.sort(key=lambda f: (f["taken"] or "", f["id"]), reverse=True)
         return dict(person=person, total=len(faces),
                     faces=faces[max(0, offset): max(0, offset) + max(1, min(limit, 1000))])

@@ -841,7 +841,7 @@ function faceWho(f) {
     f.note ? ` <span class="k">${esc(f.note)}</span>` : ""}`;
   if (f.status === "stranger") return `<span class="sub">Stranger</span>`;
   if (f.suggest) return `${esc(f.suggest.name)}? <span class="k" title="similarity to their named faces">${
-    f.suggest.probable ? "probably" : "maybe"} (${f.suggest.sim.toFixed(2)})</span>`;
+    f.suggest.from ? `from ${esc(f.suggest.from)}` : `${f.suggest.probable ? "probably" : "maybe"} (${f.suggest.sim.toFixed(2)})`}</span>`;
   return `<span class="sub">Not named${f.px && f.px < 40 ? " (small)" : ""}</span>`;
 }
 function faceActs(f) {

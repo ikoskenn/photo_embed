@@ -250,7 +250,11 @@ folder; in a picture both have looked at, each label goes to the face at the
 same spot. Labels made here are never overwritten, so it can be run again
 after adding folders. `--dry-run` only tells what would change.
 
-**Sharing with family.** `faces export` writes what the chosen people look like
+**Sharing with family.** The **Sharing** tab of the People page (on the computer
+running photo-embed) does all of this with buttons: choose people and make the
+file, import a file from a family member, and see or take away what was imported.
+Suggestions that come from someone else's file say whose. On the command line,
+`faces export` writes what the chosen people look like
 to a small file (`.pe-share.zip`): the face vectors of their named faces and
 the year of each photo. It holds no photos, file names, times or places. A
 family member imports it into their own photo-embed, and from then on their
