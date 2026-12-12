@@ -179,6 +179,7 @@ def test_people_api(client_factory, env):
     assert c.get(f"/api/people/{r['person_id']}/faces").json()["total"] == 1
     assert c.patch(f"/api/people/{r['person_id']}", json={"name": "Anna V (koulu)"}, headers=H).json()["merged"] is False
     p = c.patch(f"/api/people/{r['person_id']}", json={"note": "Venla's friend", "groups": ["school"]}, headers=H).json()
+    assert p["person"].pop("uid").startswith("p-")
     assert p["person"] == dict(id=r["person_id"], name="Anna V (koulu)", note="Venla's friend", groups=["school"])
     people = c.get("/api/people").json()
     assert people["groups"] == [dict(name="school", count=1)] and people["splits"] == 1

@@ -1,6 +1,6 @@
 # Sharing face names within a family: a design note
 
-Status: proposal, nothing built yet. Roadmap item 6.
+Status: proposal. Step 1 (permanent ids) is built; the rest is not. Roadmap item 6.
 
 Naming faces is the slowest part of setting photo-embed up, and in a family the same
 people appear in everyone's photos. This note describes a file format that lets family
@@ -73,8 +73,10 @@ group named at once. That lets an importer decide how far to trust each source, 
 lets "Kaisu said this is *not* Venla" win over an older automatic match.
 
 photo-embed already keeps some of this: tags and captions have `origin` and `author`,
-and `face_rejects` holds "not this person". People do not have permanent IDs yet; that
-is the first change needed.
+and `face_rejects` holds "not this person". Since schema version 11 every person has a
+permanent id (`people.uid`, `p-<uuid>`). When two people are merged, the id of the one
+that disappears keeps working: it is kept in `person_aliases` and leads to the one that
+remains. Each installation has an annotator id (`a-<uuid>`, in `meta`).
 
 ## The bundle
 
@@ -189,8 +191,10 @@ write access to the photo folders, so it stays off by default.
 
 ## Steps
 
-1. Permanent person IDs (a UUID column for `people`) and an annotator ID per
-   installation. Small, and everything else depends on it.
+1. ✅ Permanent person IDs (a UUID column for `people`) and an annotator ID per
+   installation. Small, and everything else depends on it. `photo-embed faces import`
+   (from another index) carries the ids over: a person new here keeps theirs, and one
+   already here gets theirs as a second id.
 2. Export and import of "looks", with imported vectors feeding suggestions. The most
    benefit for the least matching work.
 3. Decisions about photos, with exact and fallback photo matching. Tune the thresholds

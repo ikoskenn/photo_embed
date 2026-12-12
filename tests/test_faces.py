@@ -183,8 +183,10 @@ def test_notes_groups_and_name_splits(tmp_path):
     assert store.person(pid["Eino K. (purjehdus)"])["name"] == "Eino K. (purjehdus)"
     items = [dict(id=x["id"], name=x["new_name"], **{x["kind"]: x["value"]}) for x in splits.values() if not x["conflict"]]
     assert store.split_names(items) == 6
-    assert store.person(pid["Heli H. (purjehuds)"]) == dict(id=pid["Heli H. (purjehuds)"], name="Heli H.", note=None,
-                                                            groups=["purjehdus"])
+    heli = store.person(pid["Heli H. (purjehuds)"])
+    assert heli.pop("uid").startswith("p-")
+    assert heli == dict(id=pid["Heli H. (purjehuds)"], name="Heli H.", note=None,
+                         groups=["purjehdus"])
     assert store.person(pid["Mikko (Venlan kaveri)"])["note"] == "from the yard; Venlan kaveri"   # added to the old note
     assert store.person_groups() == [("purjehdus", 3), ("futis", 2)]
     assert [x["name"] for x in store.name_splits()] == ["Helmi P. (koulu)"]
@@ -266,3 +268,51 @@ def test_probable_matches_same_as_brute_force(tmp_path):
         got = {f: (p, s) for f, (p, s, _) in compute_probable(store, threshold=thr).by_face.items()}
         assert got.keys() == want.keys() and len(got) > 5
         assert all(got[f][0] == want[f][0] and abs(got[f][1] - want[f][1]) < 1e-3 for f in got)
+
+
+def test_permanent_person_ids(tmp_path):
+    store = library_with_faces(tmp_path)
+    ids = store.face_vectors()[0].tolist()
+    a, b, c = store.person_id("Anna"), store.person_id("Anna K"), store.person_id("Bert")
+    uid_a, uid_b, uid_c = (store.person(p)["uid"] for p in (a, b, c))
+    assert uid_a.startswith("p-") and len({uid_a, uid_b, uid_c}) == 3
+    assert {p["uid"] for p in store.people()} == {uid_a, uid_b, uid_c}
+    store.rename_person(a, "Anna Virtanen")                       # renaming keeps it
+    assert store.person(a)["uid"] == uid_a and store.person_by_uid(uid_a) == a
+    store.label_faces(ids[:1], "named", b)
+    assert store.rename_person(b, "Anna Virtanen") == a            # merged: the old id means the one left
+    assert store.person_by_uid(uid_b) == a and store.person(a)["uid"] == uid_a
+    assert store.rename_person(a, "Bert") == c                     # merged again: both earlier ids follow
+    assert {store.person_by_uid(u) for u in (uid_a, uid_b, uid_c)} == {c}
+    assert store.add_person_alias("p-from-elsewhere", c) and not store.add_person_alias(uid_a, c)
+    assert store.person_id("Carl", uid="p-carl") and store.person_by_uid("p-carl")
+    assert store.person(store.person_id("Dora", uid=uid_a))["uid"] != uid_a   # a known id isn't reused
+    store.delete_person(c)                                         # forgetting forgets the ids too
+    assert all(store.person_by_uid(u) is None for u in (uid_a, uid_b, uid_c, "p-from-elsewhere"))
+
+
+def test_ids_given_on_upgrade_and_kept(tmp_path):
+    store = library_with_faces(tmp_path)
+    store.person_id("Anna"), store.person_id("Bert")
+    store.commit()
+    annotator = store.annotator_id()
+    assert annotator.startswith("a-")
+    db = store.db_path
+    store.close()
+    # a version 10 database: no uid column, no annotator id
+    import sqlite3
+    conn = sqlite3.connect(db)
+    conn.execute("DROP INDEX people_uid")
+    conn.execute("ALTER TABLE people DROP COLUMN uid")
+    conn.execute("DELETE FROM meta WHERE key = 'annotator_id'")
+    conn.execute("UPDATE meta SET value = '10' WHERE key = 'schema_version'")
+    conn.commit()
+    conn.close()
+    store = Store(db)
+    uids = [p["uid"] for p in store.people()]
+    assert all(u and u.startswith("p-") for u in uids) and len(set(uids)) == 2
+    new_annotator = store.annotator_id()
+    assert new_annotator.startswith("a-")
+    store.close()
+    store = Store(db)                                              # opening again changes nothing
+    assert [p["uid"] for p in store.people()] == uids and store.annotator_id() == new_annotator

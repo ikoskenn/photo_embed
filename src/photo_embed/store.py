@@ -28,8 +28,12 @@ import numpy as np
 from . import timing
 from .library import nfc, resolve_path
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 PURGE_DAYS = 30  # removed roots keep their index data this long (restorable)
+
+def new_person_uid() -> str:
+    return f"p-{uuid.uuid4()}"
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -135,7 +139,12 @@ CREATE TABLE IF NOT EXISTS people (
     id         INTEGER PRIMARY KEY,
     name       TEXT NOT NULL UNIQUE COLLATE NOCASE,
     created_at REAL NOT NULL,
-    note       TEXT                     -- the owner's note ("Venla's sailing buddy"): shown, not searched
+    note       TEXT,                    -- the owner's note ("Venla's sailing buddy"): shown, not searched
+    uid        TEXT                     -- permanent id ("p-<uuid>"): kept through renames, shared with others
+);
+CREATE TABLE IF NOT EXISTS person_aliases (  -- permanent ids of people merged into another one
+    uid       TEXT PRIMARY KEY,
+    person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS person_groups (  -- the owner's groups of people ("purjehdus", "family")
     person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
@@ -352,6 +361,7 @@ class Store:
         self.conn.commit()
         self._dirty = False  # embeddings/visibility changed -> bump generation on commit
         self._upgrade()
+        self._ensure_ids()
 
     def _upgrade(self) -> None:
         version = int(self.conn.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0])
@@ -414,9 +424,25 @@ class Store:
             # v10: captions read better (UTF-8 read as Latin-1 repaired, editor notes left out):
             # the photos with one are read again
             self.conn.execute("UPDATE images SET meta_version = NULL WHERE file_caption IS NOT NULL")
+        if version < 11:
+            # v11: permanent person ids (filled in by _ensure_ids below)
+            if "uid" not in [r[1] for r in self.conn.execute("PRAGMA table_info(people)")]:
+                self.conn.execute("ALTER TABLE people ADD COLUMN uid TEXT")
         self.conn.execute("UPDATE meta SET value = ? WHERE key = 'schema_version'", (str(SCHEMA_VERSION),))
         self._dirty = True
         self.commit()
+
+    def _ensure_ids(self) -> None:
+        """Every person has a permanent id, and this installation an annotator id (for sharing)."""
+        self.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS people_uid ON people(uid)")
+        missing = [pid for (pid,) in self.conn.execute("SELECT id FROM people WHERE uid IS NULL")]
+        self.conn.executemany("UPDATE people SET uid = ? WHERE id = ?", [(new_person_uid(), pid) for pid in missing])
+        self.conn.execute("INSERT OR IGNORE INTO meta VALUES ('annotator_id', ?)", (f"a-{uuid.uuid4()}",))
+        self.conn.commit()
+
+    def annotator_id(self) -> str:
+        """This installation's permanent id, recorded with what is shared from it."""
+        return self.conn.execute("SELECT value FROM meta WHERE key = 'annotator_id'").fetchone()[0]
 
     def close(self) -> None:
         self.conn.close()
@@ -1017,6 +1043,7 @@ class Store:
             self.conn.execute("DELETE FROM face_scans")
             self.conn.execute("DELETE FROM face_rejects")
             self.conn.execute("DELETE FROM face_quality")
+            self.conn.execute("DELETE FROM person_aliases")
             self.conn.execute("DELETE FROM people")
         else:
             self.conn.executemany("DELETE FROM faces WHERE id = ?", [(i,) for i in ids])
@@ -1098,15 +1125,30 @@ class Store:
                    FROM faces f WHERE f.status = 'named') f ON f.person_id = p.id
                GROUP BY p.id ORDER BY COUNT(f.id) DESC, p.name""").fetchall()
         notes = dict(self.conn.execute("SELECT id, note FROM people WHERE note IS NOT NULL"))
+        uids = dict(self.conn.execute("SELECT id, uid FROM people"))
         groups = self._groups_by_person()
-        return [dict(id=i, name=n, faces=c, first=a, last=b, cover=cv, note=notes.get(i), groups=groups.get(i, []))
-                for i, n, c, a, b, cv in rows]
+        return [dict(id=i, name=n, faces=c, first=a, last=b, cover=cv, note=notes.get(i), groups=groups.get(i, []),
+                     uid=uids.get(i)) for i, n, c, a, b, cv in rows]
 
     def person(self, person_id: int) -> dict | None:
-        row = self.conn.execute("SELECT id, name, note FROM people WHERE id = ?", (person_id,)).fetchone()
+        row = self.conn.execute("SELECT id, name, note, uid FROM people WHERE id = ?", (person_id,)).fetchone()
         if not row:
             return None
-        return dict(id=row[0], name=row[1], note=row[2], groups=self._groups_by_person(person_id).get(person_id, []))
+        return dict(id=row[0], name=row[1], note=row[2], groups=self._groups_by_person(person_id).get(person_id, []),
+                    uid=row[3])
+
+    def person_by_uid(self, uid: str) -> int | None:
+        """The person with this permanent id, also one merged into someone else (then that someone)."""
+        row = self.conn.execute("SELECT id FROM people WHERE uid = ?", (uid,)).fetchone() or \
+            self.conn.execute("SELECT person_id FROM person_aliases WHERE uid = ?", (uid,)).fetchone()
+        return row[0] if row else None
+
+    def add_person_alias(self, uid: str, person_id: int) -> bool:
+        """Remember another permanent id for this person (theirs elsewhere); False if it's already known."""
+        if self.person_by_uid(uid) is not None:
+            return False
+        self.conn.execute("INSERT INTO person_aliases VALUES (?, ?)", (uid, person_id))
+        return True
 
     def _groups_by_person(self, person_id: int | None = None) -> dict[int, list[str]]:
         out: dict[int, list[str]] = {}
@@ -1194,7 +1236,9 @@ class Store:
         self._bump_faces()
         return len(todo)
 
-    def person_id(self, name: str, create: bool = True) -> int | None:
+    def person_id(self, name: str, create: bool = True, uid: str | None = None) -> int | None:
+        """The person with this name; made if missing (`create`), with permanent id `uid` if it is given
+        and not yet known here, else a new one."""
         name = " ".join(name.split())
         if not name or name.startswith("~"):
             raise ValueError("a name is needed")
@@ -1203,8 +1247,10 @@ class Store:
             return row[0]
         if not create:
             return None
-        return self.conn.execute("INSERT INTO people (name, created_at) VALUES (?, ?)",
-                                 (name, time.time())).lastrowid
+        if not uid or self.person_by_uid(uid) is not None:
+            uid = new_person_uid()
+        return self.conn.execute("INSERT INTO people (name, created_at, uid) VALUES (?, ?, ?)",
+                                 (name, time.time(), uid)).lastrowid
 
     def person_face_ids(self, person_id: int) -> list[int]:
         """The person's faces, newest photo first."""
@@ -1252,6 +1298,10 @@ class Store:
             raise ValueError("a name is needed")
         other = self.conn.execute("SELECT id FROM people WHERE name = ? AND id != ?", (name, person_id)).fetchone()
         if other:
+            # the merged person's permanent ids stay valid: they now mean the one that remains
+            self.conn.execute("UPDATE person_aliases SET person_id = ? WHERE person_id = ?", (other[0], person_id))
+            self.conn.execute("INSERT OR IGNORE INTO person_aliases SELECT uid, ? FROM people WHERE id = ? AND uid IS NOT NULL",
+                              (other[0], person_id))
             self.conn.execute("UPDATE faces SET person_id = ? WHERE person_id = ?", (other[0], person_id))
             self.conn.execute("UPDATE OR IGNORE face_rejects SET person_id = ? WHERE person_id = ?",
                               (other[0], person_id))

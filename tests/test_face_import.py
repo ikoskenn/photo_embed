@@ -114,3 +114,20 @@ def test_cli(tmp_path):
     assert run(str(old.db_path)).stdout.startswith("Imported: 2 face labels")
     assert "cannot import" in run(str(tmp_path / "nowhere")).stderr
     assert "this index" in run(str(new.data_dir)).stderr
+
+
+def test_import_keeps_permanent_person_ids(tmp_path):
+    old, _ = old_index(tmp_path)
+    anna_uid, bert_uid = (old.person(old.person_id(n, create=False))["uid"]
+                          for n in ("Anna Example", "Bert Example"))
+    new = index(tmp_path, "new", ["h1"])
+    bert_here = new.person_id("Bert Example")                   # named here too, separately
+    new.commit()
+    import_faces(new, old.db_path)
+    anna_here = new.person_id("Anna Example", create=False)
+    assert new.person(anna_here)["uid"] == anna_uid                 # new here: keeps their id
+    assert new.person(bert_here)["uid"] != bert_uid and new.person_by_uid(bert_uid) == bert_here
+    old.rename_person(old.person_id("Anna Example", create=False), "Anna Renamed")
+    old.commit()
+    import_faces(new, old.db_path)                                   # found by id, not by the new name
+    assert new.person_id("Anna Renamed", create=False) is None

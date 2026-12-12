@@ -73,6 +73,7 @@ def _import(store, src: sqlite3.Connection, dry_run: bool) -> tuple[dict, list[t
     if "status" not in labelled_cols:
         return stats, []   # an index from before faces could be named
     has_note = "note" in _columns(src, "people")
+    has_uid = "uid" in _columns(src, "people")
     has_groups = bool(src.execute("SELECT 1 FROM sqlite_master WHERE name = 'person_groups'").fetchone())
     has_rejects = bool(src.execute("SELECT 1 FROM sqlite_master WHERE name = 'face_rejects'").fetchone())
     has_named_at = "named_at" in labelled_cols
@@ -86,16 +87,20 @@ def _import(store, src: sqlite3.Connection, dry_run: bool) -> tuple[dict, list[t
         dst.commit()
     dst.execute("BEGIN IMMEDIATE")   # one change, or none
     try:
-        # people: by name (as typed there); a note only where this index has none; groups added
+        # people: by permanent id, else by name (as typed there); a person new here keeps their permanent
+        # id, one known here under another id gets theirs as a second one; a note only where this index
+        # has none; groups added
         people: dict[int, int] = {}   # their id -> our id
-        for pid, name, note in src.execute(
-                f"SELECT id, name, {'note' if has_note else 'NULL'} FROM people"):
-            ours = store.person_id(name, create=False)
+        for pid, name, note, uid in src.execute(
+                f"SELECT id, name, {'note' if has_note else 'NULL'}, {'uid' if has_uid else 'NULL'} FROM people"):
+            ours = (store.person_by_uid(uid) if uid else None) or store.person_id(name, create=False)
             if ours is None:
-                ours = store.person_id(name)
+                ours = store.person_id(name, uid=uid)
                 stats["people_new"] += 1
             else:
                 stats["people_known"] += 1
+                if uid:
+                    store.add_person_alias(uid, ours)
             people[pid] = ours
             if note and dst.execute("SELECT note IS NULL FROM people WHERE id = ?", (ours,)).fetchone()[0]:
                 dst.execute("UPDATE people SET note = ? WHERE id = ?", (note, ours))
