@@ -237,8 +237,8 @@ uv run photo-embed faces off               # stop (keeps what was found)
 uv run photo-embed faces forget --yes      # delete all face data
 uv run photo-embed faces scan              # in the foreground, when the server isn't running
 uv run photo-embed faces import OTHER_DATA_DIR [--dry-run]   # names from another index
-uv run photo-embed faces export FILE --people "Venla, Kaisu" [--from Anna]   # what they look like, for family
-uv run photo-embed faces import FILE.pe-share.zip.age [--same NAME] [--separate NAME] [--dry-run]
+uv run photo-embed faces export FILE --people "Venla, Kaisu" [--from Anna] [--photos]   # for family
+uv run photo-embed faces import FILE.pe-share.zip.age [--same NAME] [--separate NAME] [--trust] [--dry-run]
 uv run photo-embed faces shared            # what family members' bundles brought here
 uv run photo-embed faces unshare Anna      # take it all away again
 ```
@@ -274,6 +274,21 @@ app, and `import` asks for it (typed in any case, with or without the dashes).
 for example between your own computers. The file is in the standard
 [age](https://age-encryption.org) format. The format is
 described in [docs/sharing-format.md](docs/sharing-format.md).
+
+**The same photos in both libraries** (`export --photos`): the file also says
+which faces on which photos are, or are not, these people. The recipient's
+photo-embed finds its own copies of those photos: the same file by its
+content, or a copy made smaller or re-compressed (as messaging apps do) by
+the time it was taken, its shape and a small fingerprint of the picture. On
+those photos, their names become suggestions, ahead of any look-alike. A "not
+Venla" from them keeps Venla from being suggested for that face. With
+`import --trust`, their names are given directly to the faces you haven't
+named. Your own names always win, and `faces unshare` takes theirs back. This
+adds the photos' times, cameras and fingerprints to the file (still no pictures,
+places or file names), so it is a separate choice. Tried on copies of a real
+library, with 300 photos turned into smaller, re-compressed copies: 296 of them
+were found, and 328 of the 332 faces of the people shared got their name
+suggested, all of them right (the other 4 were too small to share).
 
 Every photo is looked at once (by content, so copies and moved files are not
 redone), after indexing. Each face gets its box, a detection score and an

@@ -46,9 +46,19 @@ each photo also carries fallback keys:
 | `dhash` | A 64-bit perceptual hash: EXIF-rotate, grayscale, resize to 9×8 (box filter), one bit per pixel for "brighter than the pixel to its right", row by row; 16 hex digits |
 
 Two photos count as the same if the exact hash matches. Otherwise they count as the same
-when **all** of these hold: the dHashes differ in at most 6 bits, the capture times (when
-both have one) are within 2 seconds, and the aspect ratios are within 1 %. These
-thresholds are first guesses, to be tuned on real copies.
+when **all** of these hold: the dHashes differ in at most 4 bits, the capture times are
+within 2 seconds (the same day if either has only a date), and the aspect ratios are
+within 1 %. Of the photos that pass, the ones taken closest in time get the decision. A
+copy keeps the time and a burst shot doesn't, so this is usually one photo; several when
+a library holds versions of one photo. The dHash is computed from photo-embed's own
+thumbnail (384 px, upright).
+
+How the thresholds were chosen, on the user's photos:
+- 200 photos, each shrunk and re-compressed twice (1600 px at quality 60, 1280 px at 50):
+  every copy's dHash was within 4 bits of the original's, and the aspect ratio within 0.5 %.
+- Different photos taken on the same day: 1.2 % of pairs came within 4 bits. Most were
+  burst shots and other versions of the same photo. Matching the time first, and then
+  the face box, takes care of most of the rest.
 
 Face boxes are stored as fractions (0..1) of the EXIF-rotated image, as photo-embed
 already does. They survive resizing, but not cropping. An imported box is applied to a
@@ -214,8 +224,22 @@ write access to the photo folders, so it stays off by default.
    - Encrypted by default with a made-up passphrase (see Privacy).
    - Not yet: face pictures, a button on the People page, and showing where a
      suggestion came from.
-3. Decisions about photos, with exact and fallback photo matching. Tune the thresholds
-   on real copies (messaging-app versions, resized exports).
+3. ✅ Decisions about photos, with exact and fallback photo matching. Built as
+   `faces export --photos` and `faces import [--trust]`. As built:
+   - Exported: `named` and `not` decisions for the chosen people, with the photo keys
+     and the face box. Strangers and "not a face" are not exported (they are about
+     other people).
+   - On import, each photo is matched (`match_photos`) and kept in `shared_decisions`.
+     Faces are matched by box overlap when suggestions are worked out, so photos whose
+     faces are found later still get them.
+   - A family member's name is suggested for that face (ahead of any look-alike), but
+     not used in searches. Their `not` works like one's own.
+   - `--trust` names the faces directly, but only faces with no name and no "not them"
+     here. The names given are kept in `shared_applied`, so `unshare` takes back those
+     still as they were left.
+   - Tried on two copies of the user's library, with 300 photos turned into smaller,
+     re-compressed copies: 296 found, 328 of 332 faces got the right suggestion, none
+     a wrong one. The other 4 were smaller than the 40 px export limit.
 4. The other kinds of data (tags, captions, events, albums) as new record types.
 5. Syncing through the sharing hub instead of files: "send everything since last time".
 

@@ -7,6 +7,13 @@ from this library's own, by source, and are only used for suggesting names: a fa
 that looks like Venla's shared faces is offered as "Venla?" to confirm. A newer bundle
 from the same person replaces their earlier one, and `forget_source` takes it all away.
 
+With `photos`, a bundle also carries decisions about photos ("this face is Venla", "...is not
+Venla") with the photo's keys: its content hash, and for copies made smaller or re-compressed
+by a messaging app the capture time, camera, aspect ratio and a perceptual hash (dHash of the
+thumbnail). The importer finds the same photo (`match_photo`) and the same face on it (box
+overlap): a family member's name becomes a suggestion there, their "not" keeps a name from
+being suggested, and with `trust` their names are given to faces not named here.
+
 Bundles travel encrypted (age format, https://age-encryption.org: a passphrase, scrypt):
 `export_looks` makes up a passphrase to tell the recipient another way, and the result can
 also be opened with the standard `age` tool.
@@ -23,7 +30,7 @@ import json
 import secrets
 import time
 import zipfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -35,6 +42,10 @@ MIN_FACE_PX = 40               # smaller faces (background people) give unreliab
 AGE_MAGIC = b"age-encryption.org/v1\n"
 PASS_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"   # no 0/O, 1/I/L: easy to read out
 PASS_GROUPS = 4                                   # 4 groups of 4: about 79 bits
+MATCH_BITS = 4        # dHash bits a copy may differ by (re-compressed copies of the user's photos: at most 4)
+MATCH_ASPECT = 0.01   # aspect ratio difference allowed (copies: at most 0.5 %)
+MATCH_SECONDS = 2     # capture time difference allowed when both have a full time
+MIN_OVERLAP = 0.5     # a shared face box and a face found here: intersection over union
 
 
 class NeedsPassphrase(ValueError):
@@ -85,10 +96,55 @@ def share_name(store, name: str | None = None) -> str:
     return row[0] if row else getpass.getuser()
 
 
+def dhash(img) -> str:
+    """64-bit difference hash of an upright image: grayscale, 9×8 (box filter), a bit for each pixel
+    brighter than the one to its right, row by row; 16 hex digits."""
+    from PIL import Image
+
+    px = img.convert("L").resize((9, 8), Image.Resampling.BOX).tobytes()
+    bits = 0
+    for r in range(8):
+        for c in range(8):
+            bits = bits << 1 | (px[r * 9 + c] > px[r * 9 + c + 1])
+    return f"{bits:016x}"
+
+
+def _thumb_look(store, thumb: str | None) -> tuple[str, float] | None:
+    """(dHash, aspect ratio) of a photo, from its thumbnail (upright, as indexed)."""
+    from PIL import Image
+
+    if not thumb:
+        return None
+    try:
+        with Image.open(store.data_dir / thumb) as im:
+            return dhash(im), round(im.width / im.height, 3)
+    except OSError:
+        return None
+
+
+def photo_keys(store, content_hash: str) -> dict:
+    """What identifies a photo elsewhere: the content hash, and for copies the time, camera, aspect, dHash."""
+    row = store.conn.execute(
+        """SELECT taken_at, camera, thumb FROM images WHERE content_hash = ?
+           ORDER BY missing_since IS NOT NULL, thumb IS NULL LIMIT 1""", (content_hash,)).fetchone()
+    keys = dict(hash=content_hash)
+    if row:
+        taken, camera, thumb = row
+        if taken:
+            keys["taken"] = taken.replace(" ", "T")
+        if camera:
+            keys["camera"] = camera
+        look = _thumb_look(store, thumb)
+        if look:
+            keys["dhash"], keys["aspect"] = look
+    return keys
+
+
 def export_looks(store, path: Path, names: list[str], from_name: str | None = None,
-                 passphrase: str | None = None) -> dict:
+                 passphrase: str | None = None, photos: bool = False) -> dict:
     """Write what these people look like to a bundle at `path`, encrypted with `passphrase` unless it
-    is None. Returns the sender's name and the face counts per person."""
+    is None; with `photos` also the decisions about their faces on photos (named / not them), with the
+    photos' keys. Returns the sender's name, the face counts per person and the photos described."""
     from .faces import MODEL
 
     people = []
@@ -100,23 +156,39 @@ def export_looks(store, path: Path, names: list[str], from_name: str | None = No
             people.append((pid, store.person(pid)))
     me, sender = store.annotator_id(), share_name(store, from_name)
     person_lines, face_lines, vectors, counts = [], [], [], {}
+    keys: dict[str, dict] = {}
+
+    def where(h, box):
+        if h not in keys:
+            keys[h] = photo_keys(store, h)
+        return dict(photo=keys[h], box=[round(v, 4) for v in box])
+
     for pid, person in people:
         rows = store.conn.execute(
             """SELECT f.id, f.embedding, f.named_at,
-                      (SELECT min(substr(i.taken_at, 1, 4)) FROM images i WHERE i.content_hash = f.content_hash)
+                      (SELECT min(substr(i.taken_at, 1, 4)) FROM images i WHERE i.content_hash = f.content_hash),
+                      f.content_hash, f.x, f.y, f.w, f.h
                FROM faces f WHERE f.person_id = ? AND f.status = 'named' AND f.model = ? ORDER BY f.id""",
             (pid, MODEL)).fetchall()
         px = store.face_px([r[0] for r in rows])
         rows = [r for r in rows if px.get(r[0], MIN_FACE_PX) >= MIN_FACE_PX]   # (size unknown: kept)
         person_lines.append(dict(type="person", person=person["uid"], label=person["name"], by=me, at=_iso(None)))
-        for fid, blob, named_at, year in rows:
+        for fid, blob, named_at, year, h, *box in rows:
             face_lines.append(dict(type="face", face=f"f-{fid}", vector=len(vectors),
-                                   year=int(year) if year else None, by=me, at=_iso(named_at)))
+                                   year=int(year) if year else None, by=me, at=_iso(named_at),
+                                   **(where(h, box) if photos else {})))
             face_lines.append(dict(type="named", face=f"f-{fid}", person=person["uid"], by=me, at=_iso(named_at)))
             vectors.append(np.frombuffer(blob, dtype=np.float32))
         counts[person["name"]] = len(rows)
+        if photos:   # faces said not to be them
+            for fid, h, *box in store.conn.execute(
+                    """SELECT f.id, f.content_hash, f.x, f.y, f.w, f.h FROM face_rejects r JOIN faces f ON f.id = r.face_id
+                       WHERE r.person_id = ? AND f.model = ? ORDER BY f.id""", (pid, MODEL)):
+                face_lines.append(dict(type="face", face=f"f-{fid}", by=me, at=_iso(None), **where(h, box)))
+                face_lines.append(dict(type="not", face=f"f-{fid}", person=person["uid"], by=me, at=_iso(None)))
     manifest = dict(format=FORMAT, created_at=_iso(None), created_by=me, annotators={me: sender},
-                    face_model=f"insightface/{MODEL}", parts=["looks"], people=[p["uid"] for _, p in people])
+                    face_model=f"insightface/{MODEL}", parts=["looks", "decisions"] if photos else ["looks"],
+                    people=[p["uid"] for _, p in people])
     buf = io.BytesIO()
     np.save(buf, np.stack(vectors).astype(np.float16) if vectors else np.zeros((0, 512), np.float16),
             allow_pickle=False)
@@ -134,7 +206,7 @@ def export_looks(store, path: Path, names: list[str], from_name: str | None = No
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_bytes(out)
     tmp.replace(path)
-    return dict(sender=sender, people=counts)
+    return dict(sender=sender, people=counts, photos=len(keys))
 
 
 # ---- reading ----------------------------------------------------------------------------
@@ -195,25 +267,43 @@ class Bundle:
                 withdrawn.add(str(r["person"]))
         self.withdrawn = withdrawn
         rows: dict[str, tuple[int, int | None]] = {}
+        spots: dict[str, tuple[dict, list[float]]] = {}       # face -> (photo keys, box)
         decided: dict[str, tuple[str, str | None]] = {}   # face -> (time, person or None)
+        nots: list[tuple[str, str, str]] = []             # (face, person, time)
         for r in faces:
             kind, face = r.get("type"), str(r.get("face", ""))
-            if kind == "face" and isinstance(r.get("vector"), int) and 0 <= r["vector"] < len(self.vectors):
-                rows[face] = (r["vector"], r.get("year") if isinstance(r.get("year"), int) else None)
+            if kind == "face":
+                if isinstance(r.get("vector"), int) and 0 <= r["vector"] < len(self.vectors):
+                    rows[face] = (r["vector"], r.get("year") if isinstance(r.get("year"), int) else None)
+                box = r.get("box")
+                if isinstance(r.get("photo"), dict) and isinstance(box, list) and len(box) == 4 \
+                        and all(isinstance(v, (int, float)) and 0 <= v <= 1 for v in box):
+                    spots[face] = (r["photo"], [float(v) for v in box])
             elif kind in ("named", "stranger", "not_a_face"):
                 at = str(r.get("at", ""))
                 if face not in decided or at >= decided[face][0]:
                     decided[face] = (at, str(r["person"]) if kind == "named" and r.get("person") else None)
+            elif kind == "not" and r.get("person"):
+                nots.append((face, str(r["person"]), str(r.get("at", ""))))
+        known = lambda uid: uid in self.labels and uid not in withdrawn   # noqa: E731
         self.faces: dict[str, list[tuple[int, int | None]]] = {}   # uid -> [(vector row, year)]
-        for face, (_, uid) in decided.items():
-            if uid and face in rows and uid in self.labels and uid not in withdrawn:
-                self.faces.setdefault(uid, []).append(rows[face])
+        self.decisions: list[dict] = []                            # about photos: kind, uid, photo, box, at
+        for face, (at, uid) in decided.items():
+            if uid and known(uid):
+                if face in rows:
+                    self.faces.setdefault(uid, []).append(rows[face])
+                if face in spots:
+                    self.decisions.append(dict(kind="named", uid=uid, photo=spots[face][0], box=spots[face][1], at=at))
+        for face, uid, at in nots:
+            if known(uid) and face in spots and decided.get(face, ("", None))[1] != uid:
+                self.decisions.append(dict(kind="not", uid=uid, photo=spots[face][0], box=spots[face][1], at=at))
 
 
 def import_bundle(store, path: Path, same=(), separate=(), dry_run: bool = False,
-                  passphrase: str | None = None) -> dict:
+                  passphrase: str | None = None, trust: bool = False) -> dict:
     """Bring in a bundle. `same` / `separate`: names (as in the bundle) whose holder here, with another
-    id, is the same person / a different one. Returns what was done, for `describe`."""
+    id, is the same person / a different one. `trust`: the sender's names on photos are given to the
+    faces here that have no name (instead of being suggested). Returns what was done, for `describe`."""
     b = Bundle(Path(path), passphrase)
     if b.annotator == store.annotator_id():
         raise ValueError("that is this library's own export")
@@ -221,7 +311,8 @@ def import_bundle(store, path: Path, same=(), separate=(), dry_run: bool = False
     separate = {" ".join(n.split()).lower() for n in separate}
     stats = dict(sender=b.sender, created_at=b.created_at, linked=[], new=[], pending=[], faces=0,
                  replaced=False, withdrawn=0, unknown=[n for n in same | separate
-                                                        if n not in {x.lower() for x in b.labels.values()}])
+                                                        if n not in {x.lower() for x in b.labels.values()}],
+                 decisions=len(b.decisions), photos=0, exact=0, similar=0, not_here=0, named=0, trusted=trust)
     conn = store.conn
     if conn.in_transaction:
         conn.commit()
@@ -234,6 +325,7 @@ def import_bundle(store, path: Path, same=(), separate=(), dry_run: bool = False
                 "SELECT uid, status FROM shared_people WHERE source_id = ?", (row[0],))}
             conn.execute("DELETE FROM shared_faces WHERE source_id = ?", (row[0],))
             conn.execute("DELETE FROM shared_people WHERE source_id = ?", (row[0],))
+            conn.execute("DELETE FROM shared_decisions WHERE source_id = ?", (row[0],))
             conn.execute("UPDATE share_sources SET name = ?, exported_at = ?, imported_at = ? WHERE id = ?",
                          (b.sender, b.created_at, time.time(), row[0]))
             source = row[0]
@@ -242,6 +334,7 @@ def import_bundle(store, path: Path, same=(), separate=(), dry_run: bool = False
             source = conn.execute("INSERT INTO share_sources (annotator, name, exported_at, imported_at) "
                                   "VALUES (?, ?, ?, ?)", (b.annotator, b.sender, b.created_at, time.time())).lastrowid
         for uid in b.withdrawn:   # taken out by the sender: so is what they brought here
+            _unapply(store, source, store.person_by_uid(uid))
             stats["withdrawn"] += _drop_person(store, source, uid, previous.get(uid))
         for uid, label in sorted(b.labels.items(), key=lambda x: x[1].lower()):
             if uid in b.withdrawn:
@@ -273,6 +366,9 @@ def import_bundle(store, path: Path, same=(), separate=(), dry_run: bool = False
             conn.executemany("INSERT INTO shared_faces (source_id, uid, year, embedding) VALUES (?, ?, ?, ?)",
                              [(source, uid, year, b.vectors[i].tobytes()) for i, year in faces])
             stats["faces"] += len(faces)
+        _import_decisions(store, source, b.decisions, stats)
+        if trust:
+            stats["named"] = _apply(store, source)
         store._bump_faces()
     except BaseException:
         conn.rollback()
@@ -282,6 +378,150 @@ def import_bundle(store, path: Path, same=(), separate=(), dry_run: bool = False
     else:
         conn.commit()
     return stats
+
+
+def _import_decisions(store, source: int, decisions: list[dict], stats: dict) -> None:
+    """Find each decision's photo here and keep it (faces on it are matched when suggesting)."""
+    found: dict[str, tuple[str, str] | None] = {}
+    looks: dict[str, tuple[str, float] | None] = {}
+    rows = []
+    for d in decisions:
+        key = json.dumps(d["photo"], sort_keys=True)
+        if key not in found:
+            found[key] = match_photos(store, d["photo"], looks)
+            if found[key]:
+                stats[found[key][0][1]] += 1
+            else:
+                stats["not_here"] += 1
+        for hit in found[key]:
+            rows.append((source, *hit, *d["box"], d["kind"], d["uid"], d["at"]))
+    stats["photos"] = len(found)
+    store.conn.executemany(
+        "INSERT INTO shared_decisions (source_id, content_hash, matched, x, y, w, h, kind, uid, at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+
+
+def match_photo(store, photo: dict, looks: dict | None = None) -> tuple[str, str] | None:
+    """The best of match_photos, or None."""
+    found = match_photos(store, photo, looks)
+    return found[0] if found else None
+
+
+def match_photos(store, photo: dict, looks: dict | None = None) -> list[tuple[str, str]]:
+    """The photo(s) here that `photo` (keys from photo_keys elsewhere) shows: [(content hash, "exact")]
+    for the same file content; else copies (made smaller, re-compressed): taken at the same time (±2 s;
+    the same day if either has only a date), the same shape, a dHash at most MATCH_BITS off. Of those,
+    the ones taken closest in time (a copy keeps the time, a burst shot doesn't), most alike first:
+    several when a library holds versions of one photo (an edited one, a backup's). [] if not here.
+    `looks` caches dHashes between calls."""
+    looks = {} if looks is None else looks
+    h = photo.get("hash")
+    if h and store.conn.execute("SELECT 1 FROM images WHERE content_hash = ? AND missing_since IS NULL",
+                                (h,)).fetchone():
+        return [(h, "exact")]
+    taken, theirs, aspect = str(photo.get("taken") or ""), photo.get("dhash"), photo.get("aspect")
+    if len(taken) < 10 or not isinstance(theirs, str) or not isinstance(aspect, (int, float)) or aspect <= 0:
+        return []
+    try:
+        theirs_bits = int(theirs, 16)
+        day = datetime.fromisoformat(taken[:10]).strftime("%Y-%m-%d")
+    except ValueError:
+        return []
+    if len(taken) >= 19:
+        try:
+            t = datetime.fromisoformat(taken[:19].replace("T", " "))
+        except ValueError:
+            return []
+        lo, hi = ((t + timedelta(seconds=d)).strftime("%Y-%m-%d %H:%M:%S") for d in (-MATCH_SECONDS, MATCH_SECONDS))
+        cands = store.conn.execute(
+            """SELECT DISTINCT content_hash, thumb, taken_at FROM images WHERE missing_since IS NULL
+               AND thumb IS NOT NULL AND (taken_at BETWEEN ? AND ? OR taken_at = ?)""", (lo, hi, day)).fetchall()
+    else:
+        t = None
+        cands = store.conn.execute(
+            """SELECT DISTINCT content_hash, thumb, taken_at FROM images WHERE missing_since IS NULL
+               AND thumb IS NOT NULL AND taken_at >= ? AND taken_at < ?""", (day, day + "~")).fetchall()
+    alike = []
+    for ch, thumb, when in cands:
+        if ch not in looks:
+            looks[ch] = _thumb_look(store, thumb)
+        look = looks[ch]
+        if look is None or abs(look[1] / aspect - 1) > MATCH_ASPECT:
+            continue
+        bits = bin(int(look[0], 16) ^ theirs_bits).count("1")
+        if bits > MATCH_BITS:
+            continue
+        off = abs((datetime.fromisoformat(when[:19]) - t).total_seconds()) if t and len(when) >= 19 else 0
+        alike.append((off, bits, ch))
+    if not alike:
+        return []
+    closest = min(off for off, _, _ in alike)
+    return [(ch, "similar") for off, _, ch in sorted(alike) if off == closest]
+
+
+def decided_faces(store, source: int | None = None) -> tuple[dict[int, tuple[int, int]], dict[int, set[int]]]:
+    """What family members decided about faces here (all sources, or one): ({face id: (person id,
+    source)} for faces not named or marked here that they named, {face id: people they said it isn't}).
+    A decision goes to the face here whose box overlaps its box most (at least MIN_OVERLAP)."""
+    from .face_import import overlap
+
+    owners = store.uid_owners()
+    rows = store.conn.execute(
+        "SELECT content_hash, x, y, w, h, kind, uid, source_id FROM shared_decisions"
+        + (" WHERE source_id = ?" if source is not None else "") + " ORDER BY id",
+        (source,) if source is not None else ()).fetchall()
+    by_photo: dict[str, list] = {}
+    for r in rows:
+        if r[6] in owners:
+            by_photo.setdefault(r[0], []).append(r)
+    named: dict[int, tuple[int, int]] = {}
+    nots: dict[int, set[int]] = {}
+    hashes = list(by_photo)
+    for k in range(0, len(hashes), 500):
+        part = hashes[k:k + 500]
+        here: dict[str, list] = {}
+        for fid, h, *box, status in store.conn.execute(
+                f"SELECT id, content_hash, x, y, w, h, status FROM faces WHERE content_hash IN ({','.join('?' * len(part))})",
+                part):
+            here.setdefault(h, []).append((fid, box, status))
+        for h in part:
+            for _, *box, kind, uid, src in by_photo[h]:
+                best = max(((overlap(box, fb), fid, st) for fid, fb, st in here.get(h, [])), default=None)
+                if not best or best[0] < MIN_OVERLAP:
+                    continue
+                _, fid, status = best
+                if kind == "not":
+                    nots.setdefault(fid, set()).add(owners[uid])
+                elif status is None:
+                    named[fid] = (owners[uid], src)
+    return named, nots
+
+
+def _apply(store, source: int) -> int:
+    """Give the source's names to faces here with no name (and no "not them" here)."""
+    named, _ = decided_faces(store, source)
+    own_nots = {(f, p) for f, p in store.conn.execute("SELECT face_id, person_id FROM face_rejects")}
+    n = 0
+    for fid, (pid, _) in named.items():
+        if (fid, pid) in own_nots:
+            continue
+        store.conn.execute("UPDATE faces SET status = 'named', person_id = ?, named_at = ? WHERE id = ?",
+                           (pid, time.time(), fid))
+        store.conn.execute("INSERT OR REPLACE INTO shared_applied VALUES (?, ?, ?)", (fid, source, pid))
+        n += 1
+    return n
+
+
+def _unapply(store, source: int, person_id: int | None = None) -> None:
+    """Take back the names a trusted source gave (those still as it left them)."""
+    rows = store.conn.execute(
+        "SELECT face_id, person_id FROM shared_applied WHERE source_id = ?"
+        + (" AND person_id = ?" if person_id is not None else ""),
+        (source, person_id) if person_id is not None else (source,)).fetchall()
+    for fid, pid in rows:
+        store.conn.execute("""UPDATE faces SET status = NULL, person_id = NULL, named_at = NULL
+                              WHERE id = ? AND status = 'named' AND person_id = ?""", (fid, pid))
+        store.conn.execute("DELETE FROM shared_applied WHERE face_id = ?", (fid,))
 
 
 def _free_name(store, name: str) -> str:
@@ -321,8 +561,11 @@ def sources(store) -> list[dict]:
             pid = store.person_by_uid(uid)
             people.append(dict(uid=uid, label=label, status=status, faces=n,
                                here=store.person(pid)["name"] if pid is not None else None))
+        decisions = store.conn.execute("SELECT count(*), count(DISTINCT content_hash) FROM shared_decisions "
+                                       "WHERE source_id = ?", (sid,)).fetchone()
+        applied = store.conn.execute("SELECT count(*) FROM shared_applied WHERE source_id = ?", (sid,)).fetchone()[0]
         out.append(dict(id=sid, annotator=annotator, name=name, exported_at=exported, imported_at=imported,
-                        people=people))
+                        people=people, decisions=decisions[0], photos=decisions[1], applied=applied))
     return out
 
 
@@ -336,6 +579,7 @@ def forget_source(store, which: str) -> str:
         raise ValueError(f"more than one source is called “{which}”: give the start of its id "
                          f"({', '.join(s['annotator'][:10] for s in found)})")
     src = found[0]
+    _unapply(store, src["id"])
     removed = 0
     for p in src["people"]:
         removed += _drop_person(store, src["id"], p["uid"], p["status"])
@@ -354,6 +598,15 @@ def describe_import(stats: dict, dry_run: bool) -> str:
     if stats["new"]:
         lines.append(f"  {would}added (no faces named here yet): {', '.join(stats['new'])}")
     lines.append(f"  {stats['faces']} faces {would}used for suggesting names")
+    if stats["decisions"]:
+        lines.append(f"  {stats['decisions']} decisions about faces on {stats['photos']} photos: "
+                     f"{stats['exact'] + stats['similar']} of the photos are here ({stats['exact']} the same file, "
+                     f"{stats['similar']} copies), {stats['not_here']} not")
+        if stats["trusted"]:
+            lines.append(f"  {stats['named']} faces here {would}named as they named them (--trust; "
+                         "`faces unshare` takes them back)")
+        else:
+            lines.append("  their names on those photos are suggested here; --trust would name the faces directly")
     if stats["withdrawn"]:
         lines.append(f"  {stats['withdrawn']} people {would}taken away (withdrawn by the sender)")
     if stats["pending"]:

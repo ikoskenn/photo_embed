@@ -86,6 +86,7 @@ class Suggester:
         self.people = np.unique(person_ids)
         self.ids = ids                       # face ids; -1 for faces shared by family members (sharing.py)
         self.own = own if own is not None else {int(p): int(n) for p, n in zip(*np.unique(person_ids, return_counts=True))}
+        self.decided: dict[int, tuple[int, int]] = {}   # face id -> (person id, source): named by a family member
 
     @classmethod
     def load(cls, store) -> Suggester:
@@ -102,7 +103,14 @@ class Suggester:
         rejects = defaultdict(set)
         for fid, pid in store.conn.execute("SELECT face_id, person_id FROM face_rejects"):
             rejects[fid].add(pid)
-        return cls(ids, emb, person_ids, rejects, own)
+        sugg = cls(ids, emb, person_ids, rejects, own)
+        if store.conn.execute("SELECT 1 FROM shared_decisions LIMIT 1").fetchone():
+            from .sharing import decided_faces
+
+            sugg.decided, theirs_not = decided_faces(store)   # family members' decisions about photos here
+            for fid, pids in theirs_not.items():
+                rejects[fid] |= pids
+        return sugg
 
     def best(self, emb: np.ndarray, face_ids=(), top: int = 3) -> tuple[int, float] | None:
         """(person id, similarity) for faces `emb` (one group), or None if nobody is close enough."""
@@ -187,12 +195,13 @@ class Probable:
     """Who each unnamed face most likely is. `by_face`: every face close enough to review (REVIEW_SIM);
     `by_hash` / `by_person`: only the "probably them" ones (PROBABLY_SIM), for search."""
 
-    def __init__(self, by_face: dict[int, tuple[int, float, str]], not_searched: set[int] = frozenset()):
+    def __init__(self, by_face: dict[int, tuple[int, float, str]], not_searched: set[int] = frozenset(),
+                 faces_not_searched: set[int] = frozenset()):
         self.by_face = by_face                      # face id -> (person id, similarity, content hash)
         self.by_hash: dict[str, dict[int, float]] = {}
         self.by_person: dict[int, set[str]] = defaultdict(set)
-        for pid, sim, h in by_face.values():
-            if sim >= PROBABLY_SIM and pid not in not_searched:
+        for fid, (pid, sim, h) in by_face.items():
+            if sim >= PROBABLY_SIM and pid not in not_searched and fid not in faces_not_searched:
                 self.by_hash.setdefault(h, {})
                 self.by_hash[h][pid] = max(self.by_hash[h].get(pid, 0.0), sim)
                 self.by_person[pid].add(h)
@@ -209,10 +218,10 @@ def compute_probable(store, threshold: float = None, top: int = 3, chunk: int = 
     threshold = REVIEW_SIM if threshold is None else threshold
     with timing.span("probable"):
         sugg = Suggester.load(store)
-        if not len(sugg.emb):
-            return Probable({})
-        ids, emb = store.face_vectors("status IS NULL")
         hashes = dict(store.conn.execute("SELECT id, content_hash FROM faces WHERE status IS NULL").fetchall())
+        if not len(sugg.emb):
+            return _with_decisions({}, sugg, hashes, set())
+        ids, emb = store.face_vectors("status IS NULL")
         order = np.argsort(sugg.person_ids, kind="stable")   # each person's named faces side by side
         ref, owner = sugg.emb[order], sugg.person_ids[order]
         starts = np.flatnonzero(np.r_[True, owner[1:] != owner[:-1]])
@@ -244,7 +253,21 @@ def compute_probable(store, threshold: float = None, top: int = 3, chunk: int = 
                 by_face[fid] = (int(who[row]), round(float(best[row]), 3), hashes[fid])
         # people known here mostly from faces others shared: their matches are only suggestions for now
         shared = {int(p) for p in np.unique(sugg.person_ids[sugg.ids < 0])}
-        return Probable(by_face, {p for p in shared if sugg.own.get(p, 0) < MIN_OWN_FOR_SEARCH})
+        return _with_decisions(by_face, sugg, hashes, {p for p in shared if sugg.own.get(p, 0) < MIN_OWN_FOR_SEARCH})
+
+
+DECIDED_SIM = 0.99   # shown for a face a family member named on the same photo
+
+
+def _with_decisions(by_face: dict, sugg: Suggester, hashes: dict, not_searched: set[int]) -> Probable:
+    """Faces family members named on photos they share with this library: suggested as they named them
+    (before any look-alike), unless someone here said it isn't them. Suggestions only: not searched."""
+    decided = set()
+    for fid, (pid, _) in sugg.decided.items():
+        if fid in hashes and pid not in sugg.rejects.get(fid, ()):
+            by_face[fid] = (pid, DECIDED_SIM, hashes[fid])
+            decided.add(fid)
+    return Probable(by_face, not_searched, decided)
 
 
 def probable(store) -> Probable:

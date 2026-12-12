@@ -165,6 +165,23 @@ CREATE TABLE IF NOT EXISTS shared_faces (     -- what those people look like: on
     embedding BLOB NOT NULL                   -- float32, L2-normalised
 );
 CREATE INDEX IF NOT EXISTS shared_faces_source ON shared_faces(source_id);
+CREATE TABLE IF NOT EXISTS shared_decisions (  -- "this face is / is not them" from a source, on a photo here
+    id           INTEGER PRIMARY KEY,
+    source_id    INTEGER NOT NULL REFERENCES share_sources(id) ON DELETE CASCADE,
+    content_hash TEXT NOT NULL,               -- the photo here it was matched to
+    matched      TEXT NOT NULL,               -- exact (the same file content) | similar (a copy: time + look)
+    x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL,   -- the face box, 0..1
+    kind         TEXT NOT NULL,               -- named | not
+    uid          TEXT NOT NULL,               -- whom (permanent id)
+    at           TEXT
+);
+CREATE INDEX IF NOT EXISTS shared_decisions_source ON shared_decisions(source_id);
+CREATE TABLE IF NOT EXISTS shared_applied (   -- faces named here from a trusted source (`unshare` undoes them)
+    face_id   INTEGER PRIMARY KEY,
+    source_id INTEGER NOT NULL REFERENCES share_sources(id) ON DELETE CASCADE,
+    person_id INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS images_taken_at ON images(taken_at);
 CREATE TABLE IF NOT EXISTS person_aliases (  -- permanent ids of people merged into another one
     uid       TEXT PRIMARY KEY,
     person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE

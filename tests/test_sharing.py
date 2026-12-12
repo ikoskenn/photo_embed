@@ -238,3 +238,143 @@ def test_cli(tmp_path):
                                                                phrase="our own long phrase").stdout
     out = run(a, "export", str(tmp_path / "plain"), "--people", "Venla", "--no-encrypt")
     assert "Not encrypted" in out.stdout and zipfile.is_zipfile(tmp_path / "plain.pe-share.zip")
+
+
+# ---- decisions about photos (--photos) ----------------------------------------------------
+
+def picture(seed, size=(400, 300)):
+    """A smooth random picture: the same seed gives the same picture."""
+    low = np.random.default_rng(seed).integers(0, 255, (4, 6, 3)).astype(np.uint8)
+    return Image.fromarray(low).resize(size, Image.Resampling.BICUBIC)
+
+
+def photo_library(tmp_path, name, photos):
+    """photos: (content hash, picture seed, taken, faces [(box, vector, name or None or 'stranger')],
+    copy) where copy=True stores a smaller, re-compressed version (as a messaging app would)."""
+    import io
+
+    folder = tmp_path / f"{name}-photos"
+    folder.mkdir()
+    store = Store(tmp_path / name / "index.sqlite")
+    root = store.add_root("photos", str(folder))
+    store.set_root_status(root.id, "online")
+    for h, seed, taken, found, copy in photos:
+        img = picture(seed)
+        if copy:
+            small = img.resize((200, 150))
+            buf = io.BytesIO()
+            small.save(buf, "JPEG", quality=50)
+            img = Image.open(io.BytesIO(buf.getvalue())).convert("RGB")
+        img.save(folder / f"{h}.jpg")
+        thumb = f"thumbs/{h}.jpg"
+        (store.data_dir / "thumbs").mkdir(exist_ok=True)
+        t = img.copy()
+        t.thumbnail((384, 384))
+        t.save(store.data_dir / thumb, "JPEG", quality=82)
+        i = store.upsert_image(root_id=root.id, rel_path=f"{h}.jpg", size=1, mtime=0, content_hash=h,
+                               width=img.width, height=img.height, taken_at=taken, thumb=thumb)
+        store.put_embedding(i, "m", np.eye(4, dtype=np.float32)[0])
+        ids = store.put_faces(h, faces.MODEL, [(box, 0.9, v) for box, v, _ in found])
+        for fid, (_, _, who) in zip(ids, found):
+            if who == "stranger":
+                store.label_faces([fid], "stranger")
+            elif who:
+                store.label_faces([fid], "named", store.person_id(who))
+    store.commit()
+    return store
+
+
+LEFT, RIGHT = (0.10, 0.20, 0.25, 0.35), (0.60, 0.20, 0.25, 0.35)
+NEAR_LEFT = (0.11, 0.21, 0.25, 0.34)          # the same face, found a little differently
+
+
+def two_libraries(tmp_path):
+    a = photo_library(tmp_path, "a", [
+        ("h1", 1, "2020-01-01 10:00:00", [(LEFT, face(1, 1), "Venla"), (RIGHT, face(2, 2), "Kaisu")], False),
+        ("h2", 2, "2020-01-01 10:00:05", [(LEFT, face(1, 3), "Venla")], False),
+        ("h3", 3, "2020-02-02", [(LEFT, face(1, 4), "Venla")], False),            # a date from the file name
+        ("h4", 4, "2020-03-03 09:00:00", [(LEFT, face(1, 5), None)], False),
+        ("h6", 6, "2020-04-04 08:00:00", [(LEFT, face(1, 6), "Venla")], False),   # not in b
+    ])
+    a.reject_faces([a.faces_in_image(a.conn.execute("SELECT id FROM images WHERE content_hash='h4'").fetchone()[0])[0]],
+                   a.person_id("Venla", create=False))                           # "this is not Venla"
+    a.commit()
+    far = face(7, 9)                                                             # looks like nobody named
+    b = photo_library(tmp_path, "b", [
+        ("h1", 1, "2020-01-01 10:00:00", [(NEAR_LEFT, far, None), (RIGHT, face(2, 12), "Bert")], False),
+        ("b2", 2, "2020-01-01 10:00:06", [(LEFT, far, None)], True),            # a copy: other hash, +1 s
+        ("b3", 3, "2020-02-02 14:30:00", [(LEFT, far, None)], True),            # a copy with a full time
+        ("h4", 4, "2020-03-03 09:00:00", [(LEFT, face(1, 15), None)], False),   # looks like Venla, but isn't
+        ("b5", 5, "2020-01-01 10:00:05", [(LEFT, face(1, 16), None)], False),   # another photo, same moment
+    ])
+    return a, b
+
+
+def faces_on(store, h):
+    return store.faces_in_image(store.conn.execute("SELECT id FROM images WHERE content_hash = ?", (h,)).fetchone()[0])
+
+
+def test_decisions_found_on_copies_and_suggested(tmp_path):
+    from photo_embed.people import DECIDED_SIM
+
+    a, b = two_libraries(tmp_path)
+    path = tmp_path / "x.pe-share.zip"
+    done = sharing.export_looks(a, path, ["Venla", "Kaisu"], from_name="Anna", photos=True)
+    assert done["photos"] == 5
+    records = [json.loads(x) for x in zipfile.ZipFile(path).read("faces.jsonl").decode().splitlines()]
+    with_photo = [r for r in records if r.get("photo")]
+    assert {r["photo"]["hash"] for r in with_photo} == {"h1", "h2", "h3", "h4", "h6"}
+    assert all(len(r["photo"]["dhash"]) == 16 and r["photo"]["aspect"] == 1.333 for r in with_photo)
+    assert sum(r["type"] == "not" for r in records) == 1
+
+    stats = sharing.import_bundle(b, path)
+    assert (stats["photos"], stats["exact"], stats["similar"], stats["not_here"]) == (5, 2, 2, 1)
+    assert "4 of the photos are here (2 the same file, 2 copies), 1 not" in sharing.describe_import(stats, False)
+    venla = b.person_id("Venla", create=False)
+    p = compute_probable(b)
+    for h in ("h1", "b2", "b3"):                                                 # named there: suggested here
+        assert p.by_face[faces_on(b, h)[0]][:2] == (venla, DECIDED_SIM), h
+    assert faces_on(b, "h1")[1] not in p.by_face                                 # named here (Bert): ours wins
+    assert faces_on(b, "h4")[0] not in p.by_face                                 # "not Venla" there
+    assert faces_on(b, "b5")[0] in p.by_face and p.by_face[faces_on(b, "b5")[0]][1] < DECIDED_SIM   # only looks
+    assert venla not in p.by_person                                              # suggestions, not searched
+
+
+def test_trusted_names_and_taking_them_back(tmp_path):
+    a, b = two_libraries(tmp_path)
+    path = tmp_path / "x.pe-share.zip"
+    sharing.export_looks(a, path, ["Venla", "Kaisu"], from_name="Anna", photos=True)
+    stats = sharing.import_bundle(b, path, trust=True, dry_run=True)
+    assert stats["named"] == 3 and b.face_counts()["named"] == 1                 # dry run: nothing named
+    stats = sharing.import_bundle(b, path, trust=True)
+    venla = b.person_id("Venla", create=False)
+    assert stats["named"] == 3 and len(b.person_face_ids(venla)) == 3
+    assert sharing.sources(b)[0]["applied"] == 3
+    assert b.person(b.person_id("Bert", create=False))["name"] == "Bert"
+    b.label_faces([faces_on(b, "b3")[0]], "stranger")                            # changed here: stays
+    b.commit()
+    sharing.forget_source(b, "Anna")
+    assert b.face_counts()["named"] == 1 and b.face_counts()["stranger"] == 1   # only Bert, and our stranger
+    assert b.person_id("Venla", create=False) is None
+
+
+def test_photo_matching_rules(tmp_path):
+    a, b = two_libraries(tmp_path)
+    keys = sharing.photo_keys(a, "h2")
+    assert sharing.match_photo(b, keys) == ("b2", "similar")
+    assert sharing.match_photo(b, {**keys, "taken": "2020-01-01T10:00:09"}) is None      # 3 s off
+    assert sharing.match_photo(b, {**keys, "aspect": 1.5}) is None                      # another shape
+    flipped = f"{int(keys['dhash'], 16) ^ 0x1F:016x}"                                     # 5 bits off
+    assert sharing.match_photo(b, {**keys, "dhash": flipped}) is None
+    assert sharing.match_photo(b, {"hash": "h1"}) == ("h1", "exact")
+    assert sharing.match_photo(b, {"hash": "zz"}) is None                                # no time: exact only
+
+
+def test_versions_of_one_photo_all_get_the_decision(tmp_path):
+    a, b = two_libraries(tmp_path)
+    b2 = photo_library(tmp_path, "c", [
+        ("c2", 2, "2020-01-01 10:00:05", [(LEFT, face(7, 30), None)], True),      # two versions of a's h2,
+        ("d2", 2, "2020-01-01 10:00:05", [(LEFT, face(7, 31), None)], False),     # taken at the same second
+        ("e2", 2, "2020-01-01 10:00:06", [(LEFT, face(7, 32), None)], False),     # the same, a second later
+    ])
+    assert {h for h, _ in sharing.match_photos(b2, sharing.photo_keys(a, "h2"))} == {"c2", "d2"}

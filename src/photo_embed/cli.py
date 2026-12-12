@@ -590,14 +590,20 @@ def share_command(store, args) -> None:
         else:
             phrase, made_up = sharing.new_passphrase(), True
         try:
-            done = sharing.export_looks(store, out, names, from_name=args.from_name, passphrase=phrase)
+            done = sharing.export_looks(store, out, names, from_name=args.from_name, passphrase=phrase,
+                                        photos=args.photos)
         except ValueError as e:
             raise SystemExit(str(e))
         print(f"{out}: what {len(done['people'])} people look like, from {done['sender']}")
         for person, n in done["people"].items():
             print(f"  {person}: {n} faces")
-        print("It holds face vectors and years only: no photos, places or file names. Still, it can recognise\n"
-              "these people in any photo: send it only to family.")
+        if args.photos:
+            print(f"With --photos: which faces are (or are not) them on {done['photos']} photos, and those photos'\n"
+                  "times, cameras and fingerprints, so the recipient's copies can be found. No pictures, places or\n"
+                  "file names. It can recognise these people in any photo: send it only to family.")
+        else:
+            print("It holds face vectors and years only: no photos, places or file names. Still, it can recognise\n"
+                  "these people in any photo: send it only to family.")
         if made_up:
             print(f"\nPassphrase: {phrase}\n\nTell it to them another way than the file (a call, another app). "
                   "They import the file\nwith `photo-embed faces import FILE`, which asks for it.")
@@ -612,7 +618,7 @@ def share_command(store, args) -> None:
             phrase = getpass.getpass("Passphrase (from the sender): ")
         try:
             stats = sharing.import_bundle(store, path, same=args.same or [], separate=args.separate or [],
-                                          dry_run=args.dry_run, passphrase=phrase)
+                                          dry_run=args.dry_run, passphrase=phrase, trust=args.trust)
         except ValueError as e:
             raise SystemExit(f"cannot import {args.source}: {e}")
         print(sharing.describe_import(stats, args.dry_run))
@@ -622,6 +628,9 @@ def share_command(store, args) -> None:
             print("nothing shared by others has been imported")
         for src in found:
             print(f"{src['name']} (id {src['annotator'][:10]}…, made {(src['exported_at'] or '')[:10]}):")
+            if src["decisions"]:
+                print(f"  {src['decisions']} decisions about faces on {src['photos']} of your photos"
+                      + (f"; {src['applied']} faces named from them (--trust)" if src["applied"] else ""))
             for p in src["people"]:
                 where = {"pending": "waiting: same as the one here or not?",
                          "new": f"added here as {p['here']}" if p["here"] else "added here"}.get(
@@ -888,6 +897,12 @@ def main(argv: list[str] | None = None) -> None:
                      help="export: type your own passphrase instead of getting one made up")
     pfc.add_argument("--no-encrypt", action="store_true",
                      help="export: don't encrypt (e.g. between your own computers)")
+    pfc.add_argument("--photos", action="store_true",
+                     help="export: also which faces on which photos are (not) them, so the recipient's copies of "
+                          "the same photos get them (adds the photos' times, cameras and fingerprints)")
+    pfc.add_argument("--trust", action="store_true",
+                     help="import a bundle: name the faces they named on your photos (only faces without a name "
+                          "here), instead of suggesting them")
     pfc.add_argument("--same", action="append", metavar="NAME",
                      help="import a bundle: this name means the same person as the one here")
     pfc.add_argument("--separate", action="append", metavar="NAME",
