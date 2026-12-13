@@ -105,6 +105,9 @@
   #detail .stage { flex: 1; display: flex; align-items: center; justify-content: center; position: relative; min-width: 0; }
   #detail .stage img { max-width: 100%; max-height: 100vh; object-fit: contain; display: block; }
   #detail .pic { position: relative; max-width: 100%; max-height: 100vh; }
+  #detail .pic .loadnote { position: absolute; left: 8px; bottom: 8px; padding: 2px 8px; border-radius: 6px; font-size: 12px;
+                           background: rgba(0,0,0,.6); color: #fff; pointer-events: none; display: none; }
+  #detail .pic.loading .loadnote, #detail .pic.failed .loadnote { display: block; }
   #boxes .fbox { position: absolute; border: 2px solid rgba(255,255,255,.75); border-radius: 4px; opacity: 0;
                  transition: opacity .15s; pointer-events: none; }
   #boxes .fbox span { position: absolute; left: -2px; top: 100%; margin-top: 2px; background: rgba(0,0,0,.65); color: #fff;
@@ -252,7 +255,7 @@
 <div id="detail" role="dialog" aria-modal="true">
   <div class="stage">
     <button class="nav prev" id="prev" title="Previous (←)">‹</button>
-    <div class="pic"><img id="big" alt=""><div id="boxes"></div></div>
+    <div class="pic"><img id="big" alt=""><div id="boxes"></div><div class="loadnote" id="loadNote"></div></div>
     <button class="nav next" id="next" title="Next (→)">›</button>
   </div>
   <aside id="side"></aside>
@@ -685,16 +688,67 @@ async function openDetail(i) {
     $("#detail").scrollTop = 0;
   }
   $("#detail").classList.add("open");
-  $("#big").src = `/thumbs/${h.id}`;           // instant low-res, then the preview
-  const pre = new Image();
-  pre.onload = () => { if (state.index === i) $("#big").src = pre.src; };
-  pre.src = `/preview/${h.id}`;
+  showBig(i, h.id);
   $("#prev").disabled = i <= 0; $("#next").disabled = i >= shown().length - 1;
   $("#side").innerHTML = `<h2>${esc(h.name)}</h2><div class="sub">Loading…</div>`;
   try { renderSide(await api(`/api/photos/${h.id}`), h); }
   catch (e) { $("#side").innerHTML = `<h2>${esc(h.name)}</h2><div class="sub">Error: ${esc(e.message)}</div>`; }
 }
+// The thumbnail at once, stretched to the size the preview will have (else it shows small until the
+// preview arrives: made from the original on first view, which can take long when the NAS has to
+// wake up or the server is short of memory); then the preview, retried once; then the neighbours'.
+const big = { id: null, dims: null, low: false, timer: null };
+function showBig(i, id) {
+  const img = $("#big"), pic = img.parentElement;
+  Object.assign(big, { id, dims: null, low: true });
+  clearTimeout(big.timer);
+  pic.classList.remove("loading", "failed");
+  img.onload = fitBig;
+  img.src = `/thumbs/${id}`;
+  big.timer = setTimeout(() => { if (big.id === id && big.low) { $("#loadNote").textContent = "Loading full size…";
+                                                                  pic.classList.add("loading"); } }, 600);
+  const load = tries => {
+    const pre = new Image();
+    pre.onload = () => {
+      if (big.id !== id || state.index !== i) return;
+      clearTimeout(big.timer);
+      big.low = false; img.onload = null;
+      img.style.width = img.style.height = "";
+      img.src = pre.src;
+      pic.classList.remove("loading", "failed");
+      for (const j of [i + 1, i - 1]) { const n = shown()[j]; if (n) new Image().src = `/preview/${n.id}`; }
+    };
+    pre.onerror = () => {
+      if (big.id !== id) return;
+      if (tries < 1) { setTimeout(() => load(tries + 1), 1000); return; }
+      clearTimeout(big.timer);
+      $("#loadNote").textContent = "Full size not available";
+      pic.classList.remove("loading"); pic.classList.add("failed");
+    };
+    pre.src = `/preview/${id}` + (tries ? `?retry=${tries}` : "");
+  };
+  load(0);
+}
+function fitBig() {   // while the thumbnail shows: the size the preview will be shown at
+  const img = $("#big");
+  if (!big.low || !img.naturalWidth) return;
+  const stage = img.closest(".stage"), cs = getComputedStyle(img);
+  // the stage's width; the height limit from the image's own max-height (the whole window on a computer,
+  // 75% of it on a phone, where the stage is only as tall as its content)
+  const maxW = stage.clientWidth, maxH = Math.min(parseFloat(cs.maxHeight) || innerHeight, innerHeight);
+  const ratio = img.naturalWidth / img.naturalHeight;
+  let w = Infinity;
+  if (big.dims) {   // the preview's own size: the original, at most 2048 px on the long side
+    const s = Math.min(1, 2048 / Math.max(...big.dims));
+    w = big.dims[0] * s;
+  }
+  w = Math.min(w, maxW, maxH * ratio);
+  img.style.width = `${Math.round(w)}px`; img.style.height = `${Math.round(w / ratio)}px`;
+}
+addEventListener("resize", fitBig);
+
 function renderSide(p, h = {}) {
+  if (p.id === big.id && p.width && p.height) { big.dims = [p.width, p.height]; fitBig(); }
   const dims = p.width ? `${p.width}×${p.height}` : "";
   const size = p.size ? `${(p.size / 1e6).toFixed(1)} MB` : "";
   const offline = p.root_status !== "online"
@@ -792,6 +846,8 @@ function leaveDetail() {   // closed to go somewhere else: the new view's entry 
 }
 function hideDetail() {
   $("#detail").classList.remove("open"); state.index = -1; $("#big").removeAttribute("src"); $("#boxes").innerHTML = "";
+  Object.assign(big, { id: null, low: false }); clearTimeout(big.timer);
+  $("#big").style.width = $("#big").style.height = ""; $("#big").parentElement.classList.remove("loading", "failed");
 }
 
 // ---- faces in the photo view: who they are, confirm or name them ---------------------------
