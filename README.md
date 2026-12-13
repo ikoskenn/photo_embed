@@ -171,6 +171,10 @@ photos still show when they are nowhere else. The folder list shows how many
 photos of each folder are also in another one. Resized or re-saved copies are
 different files to photo-embed and still show separately.
 
+**Browsing a folder.** The folder line in the photo view links to all photos in
+that folder (not its subfolders), in date order, including those shown from a
+copy elsewhere. More load as you scroll, up to 20,000.
+
 **On the command line:**
 
 ```sh

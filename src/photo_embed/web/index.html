@@ -675,7 +675,18 @@ for (const g of [$("#grid"), $("#hiddenGrid")]) {
   g.addEventListener("click", e => { const c = e.target.closest(".card"); if (c) openDetail(+c.dataset.i); });
   g.addEventListener("keydown", e => { const c = e.target.closest(".card"); if (c && e.key === "Enter") openDetail(+c.dataset.i); });
 }
-$("#more").onclick = () => { state.k += 60; load(); };
+// More: 60 at a time for a search; doubling when browsing a folder or an event (no words), which can hold
+// thousands. Loads by itself when scrolled near the bottom.
+let loadingMore = false;
+async function more() {
+  if (loadingMore) return;
+  loadingMore = true;
+  try { state.k = state.query ? state.k + 60 : Math.min(state.k * 2, 20000); await load(); }
+  finally { loadingMore = false; }
+}
+$("#more").onclick = more;
+new IntersectionObserver(es => { if (es.some(e => e.isIntersecting) && $("#more").style.display === "block") more(); },
+                         { rootMargin: "600px" }).observe($("#more"));
 $("#go").onclick = () => runSearch();
 $("#q").addEventListener("keydown", e => { if (e.key === "Enter") runSearch(); });
 
@@ -756,7 +767,7 @@ function renderSide(p, h = {}) {
   const missing = p.missing_since ? `<div class="warnbox">This file was not found in the last scan.</div>` : "";
   $("#side").innerHTML = `
     <h2>${esc(p.name)}</h2>
-    <div class="sub">${esc(p.root)}/${esc(p.folder)}</div>
+    <div class="sub">📁 <a href="#" id="openFolder" title="All photos in this folder">${esc(p.root)}/${esc(p.folder)}</a></div>
     <div class="sub">${[p.taken_at ? p.taken_at + (p.date_source === "filename" ? " (from file name)" : "") : "no date",
                          dims, size].filter(Boolean).map(esc).join(" · ")}</div>
     ${(h.why || []).length ? `<div class="sub why" style="white-space:normal">Matched: ${hintsHtml(h.why)}</div>` : ""}
@@ -798,6 +809,11 @@ function renderSide(p, h = {}) {
   const browseEvent = id => { leaveDetail(); $("#q").value = ""; state.refine = { ...noRefine(), events: [id] };
                               state.k = 60; runSearch(true, true); };
   if ($("#openEvent")) $("#openEvent").onclick = e => { e.preventDefault(); browseEvent(p.event.id); };
+  $("#openFolder").onclick = e => {   // the same key as the Folders choices under the results (facets.py)
+    e.preventDefault(); leaveDetail(); $("#q").value = "";
+    state.refine = { ...noRefine(), folders: [p.folder ? `${p.root}/${p.folder}` : p.root] };
+    state.k = 60; runSearch(true, true);
+  };
   if ($("#openTrip")) $("#openTrip").onclick = e => { e.preventDefault(); browseEvent(p.event.trip.id); };
   if ($("#splitEvent")) $("#splitEvent").onclick = async () => {
     try {

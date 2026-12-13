@@ -35,6 +35,7 @@ from . import version as _version
 VERSION = _version()   # read once: an update replaces the files under a running server
 
 WEB_DIR = Path(__file__).parent / "web"
+BROWSE_MAX = 20000   # photos at most when browsing a folder or an event (no search words)
 # for adding the page to a phone's home screen; nothing private in them, so served without the password
 APP_FILES = {"manifest.webmanifest": "application/manifest+json", "icon-192.png": "image/png",
              "icon-512.png": "image/png", "apple-touch-icon.png": "image/png"}
@@ -1147,7 +1148,9 @@ def create_app(cfg: ServerConfig) -> FastAPI:
         picked = parse_refine(refine)
         if not q and not picked:
             raise HTTPException(400, "empty query")
-        res = run_search(store(), embedder(), q, max(1, min(k, 1000)), lang=lang, text_only=text_only,
+        # browsing (no words, only what was picked: a folder, an event) may go through a whole big folder;
+        # a search's results that far down no longer match anyway
+        res = run_search(store(), embedder(), q, max(1, min(k, 1000 if q else BROWSE_MAX)), lang=lang, text_only=text_only,
                          use_dates=dates, probable=probable, refine=picked, unlocated=unlocated)
         return search_json(q, res)
 

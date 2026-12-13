@@ -195,3 +195,21 @@ def test_picked_person_with_probable_matches(lib):
     assert sorted(h.image_id for h in res.hits) == sorted([ids["a"], ids["c"]])
     why = {h.image_id: h.why for h in res.hits}
     assert "Anna?" in str(why[ids["c"]]) and "Anna?" not in str(why[ids["a"]])
+
+
+def test_folder_shows_pictures_whose_shown_copy_is_elsewhere(lib):
+    """Browsing a folder ("All photos in this folder"): every picture in it, also those shown from a
+    copy in another folder."""
+    from photo_embed.facets import Refine
+
+    store, ids, backup, _ = lib
+    store.update_root(backup.id, backup=True)                 # "a" is shown from the main folder
+    store.commit()
+
+    def browse(folder):
+        res = run_search(store, FakeEmbedder(), "", 100, refine=Refine(folders=[folder]))
+        return sorted(h.image_id for h in res.hits)
+
+    assert browse("vanha-kone/kopio 2019") == [ids["a"]]      # the backup's only picture, shown as its copy
+    assert browse("vanha-kone/Saaristo") == [ids["b"]]
+    assert browse("kuvat/2024 kesä") == sorted([ids["a"], ids["c"]])

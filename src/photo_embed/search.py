@@ -432,7 +432,7 @@ def execute(store: Store, embedder, q: Query, k: int, *, template: str | None = 
     for m, g in zip(masks, guessed):
         if not g:
             sure &= m
-    finf = facets.info(store, meta)
+    finf = facets.info(store, meta, aliases)
     pt = themes.compute(store, embedder)
     if refine:  # picked from the facets
         picked = facets.mask(refine, finf, taken, _probable_rows(store, meta, refine.people) if probable else None)

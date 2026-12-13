@@ -86,14 +86,17 @@ class Info:
     events: object = None  # events.Events
     event: np.ndarray | None = None  # event id per row ("" if none)
     unit: np.ndarray | None = None   # its trip, else its event
+    copy_folders: dict[str, np.ndarray] = field(default_factory=dict)  # folder -> rows with an identical copy there
 
 
-def info(store, meta: list[tuple]) -> Info:
+def info(store, meta: list[tuple], aliases: dict[int, int] | None = None) -> Info:
+    """`aliases`: an identical copy left out of `meta` -> the photo shown for it (Store.copy_aliases),
+    so a picture counts as in every folder it has a copy in."""
     from . import events
 
     ev = events.compute(store)
     key = (store.generation(), store.faces_version(), len(meta), meta[0][0] if meta else None,
-           meta[-1][0] if meta else None, id(ev))
+           meta[-1][0] if meta else None, id(ev), len(aliases or {}))
     path = str(store.db_path.resolve())
     with _LOCK:
         hit = _CACHE.get(path)
@@ -102,14 +105,19 @@ def info(store, meta: list[tuple]) -> Info:
     row_of = {m[0]: i for i, m in enumerate(meta)}
     towns = np.full(len(meta), "", dtype=object)
     folders = np.full(len(meta), "", dtype=object)
+    copies: dict[str, set[int]] = {}
     for iid, root, rel, place in store.conn.execute(
             "SELECT i.id, r.name, i.rel_path, i.place FROM images i JOIN roots r ON r.id = i.root_id"):
+        d = os.path.dirname(rel)
+        folder = f"{root}/{d}" if d else root
         i = row_of.get(iid)
-        if i is None:
+        if i is None:   # a copy left out: the photo shown for it is in this folder too
+            shown = row_of.get((aliases or {}).get(iid))
+            if shown is not None:
+                copies.setdefault(folder, set()).add(shown)
             continue
         towns[i] = town(place) or ""
-        d = os.path.dirname(rel)
-        folders[i] = f"{root}/{d}" if d else root
+        folders[i] = folder
     rows: dict[int, set[int]] = {}
     for iid, pid in store.conn.execute(
             """SELECT DISTINCT i.id, f.person_id FROM images i JOIN faces f ON f.content_hash = i.content_hash
@@ -122,7 +130,8 @@ def info(store, meta: list[tuple]) -> Info:
                {p: np.array(sorted(r), dtype=np.int64) for p, r in rows.items() if p in names}, names,
                store.group_members(), ev,
                np.array([ev.event_of.get(m[0], "") for m in meta], dtype=object).astype(str),
-               np.array([ev.unit_of.get(m[0], "") for m in meta], dtype=object).astype(str))
+               np.array([ev.unit_of.get(m[0], "") for m in meta], dtype=object).astype(str),
+               {f: np.array(sorted(r), dtype=np.int64) for f, r in copies.items()})
     with _LOCK:
         _CACHE[path] = (key, out)
     return out
@@ -145,7 +154,10 @@ def mask(refine: Refine, inf: Info, taken: np.ndarray, probably: dict | None = N
     if refine.places:
         m &= np.isin(inf.towns, refine.places)
     if refine.folders:
-        m &= np.isin(inf.folders, refine.folders)
+        in_folder = np.isin(inf.folders, refine.folders)
+        for f in refine.folders:
+            in_folder[inf.copy_folders.get(f, np.zeros(0, dtype=np.int64))] = True
+        m &= in_folder
     if refine.events:
         m &= np.isin(inf.event, refine.events) | np.isin(inf.unit, refine.events)
     return m
