@@ -504,7 +504,16 @@ search> ocr: /nas/shared/photo/some/IMG_1234.jpg
   `kesällä 2025`, `kesäkuu 2025`, `vuonna 2024`, `i somras`, `i fjol`.
   Any year: `every October`, `Octobers`, `joka lokakuu`, `lokakuisin`,
   `lokakuinen` (any form), `kesäisin`, `varje oktober`; a span of years:
-  `October 2020-2026`, `kesäisin 2020–2024`.
+  `October 2020-2026`, `kesäisin 2020–2024`. Before last: `the summer before last`,
+  `toissa kesänä`, `the year before last`, `i förrfjol`.
+  Holidays, by their exact days: Christmas (24–26 Dec; Christmas Eve 24 Dec),
+  New Year (31 Dec – 1 Jan), Easter (Good Friday – Easter Monday), Midsummer
+  (Midsummer Eve – Sunday), May Day (30 Apr – 1 May), Shrovetide (Saturday –
+  Tuesday), Independence Day (6 Dec): `Christmas 2019`, `juhannus 2021`,
+  `pääsiäisenä 2023`, `last Christmas`, `toissa jouluna`, `julafton 2020`,
+  `pääsiäisinä 2020-2024`. A holiday without a year means every year
+  (`christmas dinner`, `juhannuksena saunassa`). `Christmas tree`, `Easter eggs`
+  and the like are left to the image search: they are seen on other days too.
   A month or season without a year means the latest one; seasons are
   meteorological (summer = Jun–Aug, winter = Dec–Feb). Photos without a date are
   left out (the note says how many). A 4-digit number after a country code

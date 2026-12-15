@@ -148,3 +148,66 @@ def test_every_mask():
                                                                                        False]
     assert date_mask(taken, [("2024-11-01", "2024-12-01")], [{"months": [10], "years": [2024, 2024]}]).tolist() == \
         [False, True, True, False, False]                                  # ranges or every
+
+
+@pytest.mark.parametrize("y, expected", [(2019, "2019-04-21"), (2023, "2023-04-09"), (2024, "2024-03-31"),
+                                         (2025, "2025-04-20"), (2038, "2038-04-25")])
+def test_easter(y, expected):
+    from photo_embed.dates import easter
+
+    assert easter(y).isoformat() == expected
+
+
+@pytest.mark.parametrize("query, text, ranges, label", [
+    ("Venla and Kaisu at Christmas 2019", "Venla and Kaisu", [("2019-12-24", "2019-12-27")],
+     "Christmas 2019 (24–26 Dec 2019)"),
+    ("jouluna 2018", "", [("2018-12-24", "2018-12-27")], None),
+    ("julafton 2020", "", [("2020-12-24", "2020-12-25")], "Christmas Eve 2020 (24 Dec 2020)"),
+    ("last christmas", "", [("2025-12-24", "2025-12-27")], None),       # 2026's is still to come
+    ("the christmas before last", "", [("2024-12-24", "2024-12-27")], None),
+    ("toissa jouluna", "", [("2024-12-24", "2024-12-27")], None),
+    ("juhannus 2021", "", [("2021-06-25", "2021-06-28")], "Midsummer 2021 (25–27 Jun 2021)"),
+    ("midsummer 2020", "", [("2020-06-19", "2020-06-22")], None),      # the eve on the 19th
+    ("Easter 2023", "", [("2023-04-07", "2023-04-11")], None),
+    ("pääsiäisenä 2024 Kauklahdessa", "Kauklahdessa", [("2024-03-29", "2024-04-02")], None),
+    ("vappuna 2024", "", [("2024-04-30", "2024-05-02")], None),
+    ("laskiainen 2025", "", [("2025-03-01", "2025-03-05")], None),     # Shrove Tuesday 4 March
+    ("around new year 2020, fireworks", "fireworks", [("2019-12-31", "2020-01-02")], None),
+    ("uudenvuodenaatto 2019", "", [("2019-12-31", "2020-01-02")], None),
+    ("itsenäisyyspäivänä 2017", "", [("2017-12-06", "2017-12-07")], None),
+    ("Easter 2020-2021", "", [("2020-04-10", "2020-04-14"), ("2021-04-02", "2021-04-06")], "Easter 2020–2021"),
+    # before last
+    ("Kaisu on a boat the summer before last", "Kaisu on a boat", [("2025-06-01", "2025-09-01")], None),
+    ("toissa kesänä", "", [("2025-06-01", "2025-09-01")], None),
+    ("year before last", "", [("2024-01-01", "2025-01-01")], None),
+    ("i förrfjol", "", [("2024-01-01", "2025-01-01")], None),
+])
+def test_holidays(query, text, ranges, label):
+    p = parse(query, TODAY)
+    assert rng(query) == (text, ranges)
+    if label:
+        assert p.dates.label == label
+
+
+@pytest.mark.parametrize("query, text", [
+    ("christmas dinner, any year", "dinner"),
+    ("juhannuksena saunassa", "saunassa"),
+    ("joulut", ""),
+    ("every Easter", ""),
+])
+def test_holiday_any_year(query, text):
+    p = parse(query, TODAY)
+    assert p.text == text and p.dates.label.endswith("any year")
+    assert len(p.dates.ranges) == TODAY.year - 1950 + 1
+
+
+@pytest.mark.parametrize("query, text, label", [
+    ("Christmas tree at Mummi's", "Christmas tree at Mummi's", ""),   # a thing, seen for weeks
+    ("easter eggs 2020", "easter eggs", "2020"),
+    ("jul 2024", "", "Jul 2024"),                                      # July, not Swedish Christmas
+    ("joulukuu 2024", "", "Dec 2024"),
+    ("juli 2025", "", "Jul 2025"),
+])
+def test_not_holidays(query, text, label):
+    p = parse(query, TODAY)
+    assert (p.text, p.dates.label) == (text, label)

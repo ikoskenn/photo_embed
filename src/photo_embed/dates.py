@@ -18,6 +18,12 @@ Rules worth knowing:
   seasons: `every summer`, `summers`, `joka kesä`, `kesäisin`, `varje sommar`.
   With a span of years: `October 2020-2026`, `kesäisin 2020–2024`. ("kesäinen",
   "talvinen" are left alone: they say how a photo looks.)
+- Holidays (Christmas, New Year, Easter, Midsummer, May Day, Shrovetide,
+  Independence Day) mean their days: "juhannus 2021" is Fri 25 – Sun 27 June
+  2021, "last Christmas" the latest that has ended. Without a year, every year:
+  Christmas photos are usually wanted from all Christmases. "Christmas tree",
+  "Easter eggs" are things seen on other days too, left to the image search.
+- "Before last": "the summer before last", "toissa kesänä", "year before last".
 - A bare 4-digit year counts as a date only if it is plausible (1900..next
   year) and doesn't look like a sail number: "FRA 2015" stays text, as does
   anything in quotes ("2015").
@@ -164,6 +170,83 @@ def _season_of(word: str) -> str | None:
     return None
 
 
+# ---- holidays --------------------------------------------------------------------
+
+def easter(y: int) -> date:
+    """Easter Sunday (Gregorian; the anonymous algorithm)."""
+    a, b, c = y % 19, y // 100, y % 100
+    d, e = divmod(b, 4)
+    g = (8 * b + 13) // 25
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = divmod(c, 4)
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    month, day = divmod(h + l - 7 * m + 114, 31)
+    return date(y, month, day + 1)
+
+
+def _midsummer_eve(y: int) -> date:
+    """Finnish and Swedish Midsummer Eve: the Friday from 19 to 25 June."""
+    d = date(y, 6, 19)
+    return d + timedelta(days=(4 - d.weekday()) % 7)
+
+
+def _days(a: date, n: int) -> tuple[date, date]:
+    return a, a + timedelta(days=n)
+
+
+# name -> (label, days of year y as a half-open range, word forms (regex, English / Finnish / Swedish))
+HOLIDAYS: dict[str, tuple[str, object, str]] = {
+    "christmas_eve": ("Christmas Eve", lambda y: _days(date(y, 12, 24), 1),
+                      r"christmas\s+eve|xmas\s+eve|joulu?aat(?:to|tona|on|toon|tona)|julafton(?:en)?"),
+    "christmas": ("Christmas", lambda y: _days(date(y, 12, 24), 3),
+                  r"christmas|xmas|joulu(?:n|na|ksi|lla|lta|sta|ssa|un|a)?|joulupyhinä|joulupyhät|jul(?:en)?"),
+    "new_years_eve": ("New Year's Eve", lambda y: _days(date(y, 12, 31), 2),
+                      r"new\s+year'?s\s+eve|uudenvuoden\s*aat(?:to|tona|on|toon)|nyårsafton(?:en)?"),
+    "new_year": ("New Year", lambda y: _days(date(y - 1, 12, 31), 2),
+                 r"new\s+year'?s?(?:\s+day)?|uusi\s*vuosi|uutena\s*vuotena|uudenvuoden(?:\s*päivä(?:nä)?)?|"
+                 r"nyår(?:et)?|nyårsdag(?:en)?"),
+    "midsummer": ("Midsummer", lambda y: _days(_midsummer_eve(y), 3),
+                  r"midsummer(?:'s)?(?:\s+(?:eve|day))?|juhannus(?:aatto|aattona|päivä|päivänä)?|"
+                  r"juhannuks(?:ena|en|eksi|elta|esta|essa|ella)|midsommar(?:en|afton)?"),
+    "easter": ("Easter", lambda y: (easter(y) - timedelta(days=2), easter(y) + timedelta(days=2)),
+               r"easter(?:\s+(?:sunday|monday|weekend))?|good\s+friday|pääsiäi(?:nen|senä|sen|seksi|sestä|sellä)|"
+               r"pitkäperjantai(?:na)?|påsk(?:en|helgen|afton)?|långfredag(?:en)?"),
+    "vappu": ("May Day", lambda y: _days(date(y, 4, 30), 2),
+              r"may\s+day|walpurgis(?:\s+night)?|vap(?:pu|puna|un|puaatto|puaattona|uksi)|"
+              r"valborg(?:smässoafton)?|första\s+maj"),
+    "laskiainen": ("Shrovetide", lambda y: (easter(y) - timedelta(days=50), easter(y) - timedelta(days=46)),
+                   r"shrovetide|shrove\s+(?:tuesday|sunday)|laskiai(?:nen|sena|sen|seksi|sesta|sella|stiistai)|"
+                   r"fastlag(?:en)?|fettisdag(?:en)?"),
+    "independence_day": ("Independence Day", lambda y: _days(date(y, 12, 6), 1),
+                         r"independence\s+day|itsenäisyyspäiv(?:ä|änä|än)|självständighetsdag(?:en)?"),
+}
+# plural or adverbial forms: any year
+_HOLIDAY_EVERY = {"christmases": "christmas", "joulut": "christmas", "jouluisin": "christmas",
+                  "jouluina": "christmas", "juhannukset": "midsummer", "juhannuksina": "midsummer",
+                  "juhannuksisin": "midsummer", "pääsiäiset": "easter", "pääsiäisinä": "easter", "vaput": "vappu",
+                  "vappuina": "vappu", "vappuisin": "vappu", "laskiaiset": "laskiainen", "laskiaisina": "laskiainen"}
+FIRST_YEAR = 1950   # "Christmas" without a year: every Christmas from this year on
+
+
+def _holiday_of(word: str) -> str | None:
+    w = re.sub(r"\s+", " ", word.lower())
+    if w in _HOLIDAY_EVERY:
+        return _HOLIDAY_EVERY[w]
+    for key, (_, _, forms) in HOLIDAYS.items():
+        if re.fullmatch(forms, w, flags=re.IGNORECASE):
+            return key
+    return None
+
+
+_HOLIDAY_WORDS = "|".join([f"(?:{f})" for _, _, f in HOLIDAYS.values()]
+                          + sorted(_HOLIDAY_EVERY, key=len, reverse=True))
+BEFORE_LAST = r"toissa|förrförra"
+# "Christmas tree", "Easter eggs": things, not days (Christmas trees stand for weeks); left to the image search
+_HOLIDAY_THINGS = (r"(?:trees?|lights?|cards?|decorations?|ornaments?|markets?|party|parties|presents?|gifts?|"
+                   r"carols?|sweaters?|jumpers?|stockings?|cookies?|eggs?|bunny|bunnies|lil(?:y|ies)|witch(?:es)?)")
+
+
 _MONTH_WORDS = "|".join(sorted(set(MONTHS_EN + MONTHS_SV + MONTHS_EN_ABBR + ["sept"]), key=len, reverse=True))
 _FI_MONTH = r"(?:" + "|".join(MONTHS_FI) + r")" + _FI_KUU
 _SEASON_WORDS = "|".join(sorted({w for ws in SEASON_WORDS.values() for w in ws}, key=len, reverse=True))
@@ -285,6 +368,68 @@ class _Parser:
         else:
             return False
 
+    def holiday(self, m):
+        """"Christmas 2019", "last Christmas", "juhannus", "every Easter", "pääsiäisinä 2020-2024".
+        Without a year or modifier: every year (Christmas photos are usually wanted from all Christmases)."""
+        word = m["h"]
+        key = _holiday_of(word)
+        if key is None:
+            return False
+        name, days, _ = HOLIDAYS[key]
+        mod = re.sub(r"\s+", " ", (m["mod"] or "").lower().strip())
+        if m["bl"]:
+            mod = "before last"
+        if word.lower() == "jul" and (m["y"] or m["a"]):   # "jul 2024": July (abbreviated), not Christmas
+            return False
+        t = self.today
+        if m["y"]:
+            y = int(m["y"])
+            if not self.valid_year(y):
+                return False
+            a, b = days(y)
+            self.add(a, b, f"{name} {y} ({_fmt_range(a, b)})")
+            return
+        if m["a"]:
+            ya, yb = int(m["a"]), int(m["b"])
+            if not (self.valid_year(ya) and self.valid_year(yb)) or yb < ya:
+                return False
+            years, label = range(ya, yb + 1), f"{name} {ya}–{yb}"
+        elif mod:
+            y = t.year + 1
+            if re.fullmatch(THIS, mod):
+                while days(y)[0] > t:                      # the most recent that has begun
+                    y -= 1
+            else:                                          # last, before last
+                while days(y)[1] > t:                      # the most recent that has ended
+                    y -= 1
+                if mod in ("before last", "toissa", "förrförra"):
+                    y -= 1
+            a, b = days(y)
+            self.add(a, b, f"{name} {y} ({_fmt_range(a, b)})")
+            return
+        else:
+            years, label = range(FIRST_YEAR, t.year + 1), f"{name}, any year"
+        for y in years:
+            self.out.ranges.append(days(y))
+        self.out.labels.append(label)
+
+    def before_last(self, m):
+        """"the summer before last", "toissa kesänä", "year before last", "toissa vuonna", "i förrfjol"."""
+        w = (m["w"] or "").lower()
+        if not w or re.fullmatch(r"years?|vuonna|vuosi|vuoden|året|år|fjol", w):
+            y = self.today.year - 2
+            self.add(date(y, 1, 1), date(y + 1, 1, 1), str(y))
+            return
+        season = _season_of(w) or _season_of(w.rstrip("n")) or {"kesänä": "summer"}.get(w)
+        if season is None:
+            return False
+        t = self.today
+        y = t.year + 1
+        while _season_range(season, y)[1] > t:
+            y -= 1
+        a, b = _season_range(season, y - 1)
+        self.add(a, b, f"{season} ({_fmt_span(a, b)})")
+
     def sv_last_season(self, m):  # i somras / i vintras / i våras / i höstas
         season = {"somras": "summer", "vintras": "winter", "våras": "spring", "höstas": "autumn"}[m["s"].lower()]
         self._season(season, None, "last")
@@ -384,6 +529,21 @@ class _Parser:
                  r"(?:this|last)\s+(?:week|month|year)|tällä\s+viikolla|viime\s+viikolla|tässä\s+kuussa|tämän\s+kuun|"
                  r"viime\s+kuussa|tänä\s+vuonna|viime\s+vuonna|denna\s+vecka|den\s+här\s+veckan|förra\s+veckan|"
                  r"denna\s+månad|den\s+här\s+månaden|förra\s+månaden|i\s+år|i\s+fjol|förra\s+året)" + _E, self.relative)
+        # holidays: "Christmas 2019", "last Christmas", "the Christmas before last", "juhannuksena", "every Easter"
+        yr = rf"(?:\s+(?P<a>{_YEAR})\s*(?:–|—|-|\.\.|to|till)\s*(?P<b>{_YEAR})|\s+(?:of\s+)?(?P<y>{_YEAR}))"
+        self.sub(_B + r"(?:(?:at|around|over|for|during|on|in|from|i|på|under|kring|omkring|noin)\s+)?(?:the\s+)?"
+                 rf"(?:(?P<mod>{BEFORE_LAST}|{LAST}|{THIS})\s*)?"
+                 rf"(?:(?:every|each|any|all|joka|jokainen|varje|alla)\s+)?(?:the\s+)?(?P<h>{_HOLIDAY_WORDS}){_E}"
+                 rf"(?!\s+{_HOLIDAY_THINGS}{_E})(?P<bl>\s+before\s+last)?{yr}?{_E}"
+                 rf"(?:\s*,?\s*(?:(?:any|every|each)\s+year|joka\s+vuosi|vuosittain|varje\s+år){_E})?", self.holiday)
+        if any(lb.endswith("any year") for lb in self.out.labels):   # "christmas dinner, any year"
+            self.sub(_B + r",?\s*(?:(?:any|every|each)\s+year|joka\s+vuosi|vuosittain|varje\s+år)" + _E,
+                     lambda m: None)
+        # "the summer before last", "toissa kesänä", "the year before last", "toissa vuonna", "i förrfjol"
+        self.sub(PREP + _B + rf"(?:the\s+)?(?P<w>{_SEASON_WORDS}|year)\s+before\s+last{_E}", self.before_last)
+        self.sub(PREP + _B + rf"(?:{BEFORE_LAST})\s*(?P<w>{_SEASON_WORDS}|vuonna|vuoden|vuosi|året|år){_E}",
+                 self.before_last)
+        self.sub(_B + rf"i\s+förr(?P<w>fjol){_E}", self.before_last)
         # recurring: "every October", "lokakuisin", "Octobers 2020-2026", "October 2020-2026"
         period = rf"{_FI_MONTH}|{_MONTH_WORDS}|{_SEASON_WORDS}"
         every_word = rf"{_FI_MONTH_EVERY}|{_FI_SEASON_EVERY_RE}|{_EN_PLURAL}"
@@ -405,9 +565,9 @@ class _Parser:
         joiner = r"(?:,|or|and|tai|ja|eller|och)"
         text = re.sub(rf"\0\s*{joiner}(?=\s*\0)|(?<![\w-]){joiner}\s*(?=\0)|(?<=\0)\s*{joiner}(?![\w-])", " ",
                       self.text, flags=re.IGNORECASE)
-        text = re.sub(r"\s+", " ", text.replace("\0", " ")).strip()
+        text = re.sub(r"\s+", " ", text.replace("\0", " ")).strip(" ,")
         # dangling prepositions left at the end ("photos from")
-        text = re.sub(r"\s+(?:from|in|during|on|of|taken|från|under)$", "", text, flags=re.IGNORECASE)
+        text = re.sub(r"\s+(?:from|in|during|on|of|at|around|taken|från|under)$", "", text, flags=re.IGNORECASE)
         return ParsedQuery(text=text, dates=self.out)
 
 
