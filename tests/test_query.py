@@ -155,3 +155,22 @@ def test_ordinary_words_are_not_place_names():
     assert not_places("boats Hanko", words) == ["BOATS"]           # capitalised: may be the place
     assert not_places("hanko in Hanko", ["HANKO"]) == []           # typed both ways: the capital wins
     assert not_places('boats "hanko"', ["BOATS"]) == ["BOATS"]     # quoted text is a code, not a word
+
+
+def test_translation_model_prefers_safetensors():
+    from photo_embed.translate import _load_model
+
+    calls = []
+
+    class Model:
+        @classmethod
+        def from_pretrained(cls, name, **kw):
+            calls.append(kw)
+            if kw.get("use_safetensors") and fail:
+                raise OSError("no model.safetensors")
+            return cls
+
+    fail = False
+    assert _load_model(Model, "m") is Model and calls == [{"use_safetensors": True}]
+    calls.clear(); fail = True
+    assert _load_model(Model, "m") is Model and calls == [{"use_safetensors": True}, {}]

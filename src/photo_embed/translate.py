@@ -18,7 +18,17 @@ def _load(lang: str):
     hf_logging.disable_progress_bar()
 
     name = MODELS[lang]
-    return MarianTokenizer.from_pretrained(name), MarianMTModel.from_pretrained(name).eval()
+    return MarianTokenizer.from_pretrained(name), _load_model(MarianMTModel, name).eval()
+
+
+def _load_model(cls, name: str):
+    """The Opus-MT repos hold only an old-format pytorch_model.bin on main, which newer torch
+    refuses to unpickle. Their safetensors copy (a conversion pull request on the Hub) is found
+    only when asked for; offline that lookup fails, so fall back to the plain load."""
+    try:
+        return cls.from_pretrained(name, use_safetensors=True)
+    except OSError:
+        return cls.from_pretrained(name)
 
 
 def to_english(text: str, lang: str) -> str:
