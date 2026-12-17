@@ -157,8 +157,36 @@ def test_ordinary_words_are_not_place_names():
     assert not_places('boats "hanko"', ["BOATS"]) == ["BOATS"]     # quoted text is a code, not a word
 
 
-def test_translation_model_prefers_safetensors():
-    from photo_embed.translate import _load_model
+
+def _fake_repo(cache, name, snapshots):
+    """A Hugging Face cache entry: {ref: (commit, [files])}."""
+    repo = cache / f"models--{name.replace('/', '--')}"
+    for ref, (commit, files) in snapshots.items():
+        (repo / "refs" / ref).parent.mkdir(parents=True, exist_ok=True)
+        (repo / "refs" / ref).write_text(commit)
+        for f in files:
+            (repo / "snapshots" / commit).mkdir(parents=True, exist_ok=True)
+            (repo / "snapshots" / commit / f).write_text("x")
+    return repo
+
+
+def test_translation_safetensors_in_cache(tmp_path, monkeypatch):
+    from photo_embed import config, translate
+
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path))
+    name = "Helsinki-NLP/opus-mt-fi-en"
+    repo = _fake_repo(tmp_path, name, {"main": ("aaa", ["config.json", "pytorch_model.bin"])})
+    assert translate._cached_safetensors(name) is None
+    assert not config.is_cached(name)          # only the old .bin: stay online to fetch the copy
+    _fake_repo(tmp_path, name, {"refs/pr/3": ("bbb", ["model.safetensors"])})
+    assert translate._cached_safetensors(name) == repo / "snapshots/bbb/model.safetensors"
+    assert config.is_cached(name)
+    _fake_repo(tmp_path, name, {"main": ("ccc", ["model.safetensors"])})
+    assert translate._cached_safetensors(name) == repo / "snapshots/ccc/model.safetensors"
+
+
+def test_translation_model_load_order(monkeypatch):
+    from photo_embed import translate
 
     calls = []
 
@@ -170,7 +198,12 @@ def test_translation_model_prefers_safetensors():
                 raise OSError("no model.safetensors")
             return cls
 
+    monkeypatch.setattr(translate, "_cached_safetensors", lambda name: None)
     fail = False
-    assert _load_model(Model, "m") is Model and calls == [{"use_safetensors": True}]
+    assert translate._load_model(Model, "m") is Model and calls == [{"use_safetensors": True}]
     calls.clear(); fail = True
-    assert _load_model(Model, "m") is Model and calls == [{"use_safetensors": True}, {}]
+    assert translate._load_model(Model, "m") is Model and calls == [{"use_safetensors": True}, {}]
+    calls.clear()
+    monkeypatch.setattr(translate, "_cached_safetensors", lambda name: "st")
+    monkeypatch.setattr(translate, "_from_safetensors", lambda cls, name, path: "from-cache")
+    assert translate._load_model(Model, "m") == "from-cache" and calls == []

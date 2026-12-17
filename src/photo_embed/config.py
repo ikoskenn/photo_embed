@@ -34,7 +34,13 @@ def _hf_cache_dir() -> Path:
 
 def is_cached(repo_id: str) -> bool:
     snapshots = _hf_cache_dir() / f"models--{repo_id.replace('/', '--')}" / "snapshots"
-    return snapshots.is_dir() and any(p.is_dir() and any(p.iterdir()) for p in snapshots.iterdir())
+    if not snapshots.is_dir():
+        return False
+    if repo_id in TRANSLATION_MODELS.values():
+        # Only their safetensors copy loads with current torch (see translate.py); until it
+        # is cached, stay online so the first translation can fetch it.
+        return any((p / "model.safetensors").is_file() for p in snapshots.iterdir())
+    return any(p.is_dir() and any(p.iterdir()) for p in snapshots.iterdir())
 
 
 def use_offline_if_cached(repo_ids: list[str]) -> bool:

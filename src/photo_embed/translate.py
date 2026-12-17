@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import re
 from functools import lru_cache
+from pathlib import Path
 
 from . import timing
 from .config import TRANSLATION_MODELS as MODELS
+from .config import _hf_cache_dir
 
 
 @lru_cache(maxsize=None)
@@ -23,12 +25,47 @@ def _load(lang: str):
 
 def _load_model(cls, name: str):
     """The Opus-MT repos hold only an old-format pytorch_model.bin on main, which newer torch
-    refuses to unpickle. Their safetensors copy (a conversion pull request on the Hub) is found
-    only when asked for; offline that lookup fails, so fall back to the plain load."""
+    refuses to unpickle. Their safetensors copy lives in a conversion pull request on the Hub:
+    online, transformers finds it when asked for safetensors; offline (photo-embed's normal
+    mode once models are downloaded) only a copy already in the cache can be used."""
+    path = _cached_safetensors(name)
+    if path is not None:
+        model = _from_safetensors(cls, name, path)
+        if model is not None:
+            return model
     try:
         return cls.from_pretrained(name, use_safetensors=True)
     except OSError:
         return cls.from_pretrained(name)
+
+
+def _cached_safetensors(name: str) -> Path | None:
+    """model.safetensors from any cached revision of the repo (main or a pull request)."""
+    repo = _hf_cache_dir() / f"models--{name.replace('/', '--')}"
+    refs = repo / "refs"
+    if not refs.is_dir():
+        return None
+    for ref in sorted(refs.rglob("*"), key=lambda r: r.name != "main"):
+        if ref.is_file():
+            path = repo / "snapshots" / ref.read_text().strip() / "model.safetensors"
+            if path.is_file():
+                return path
+    return None
+
+
+# Weights the safetensors copy leaves out because they share the embedding table.
+_TIED = ("embed_tokens.weight", "lm_head.weight")
+
+
+def _from_safetensors(cls, name: str, path: Path):
+    from safetensors.torch import load_file
+
+    model = cls(cls.config_class.from_pretrained(name))
+    result = model.load_state_dict(load_file(str(path)), strict=False)
+    if result.unexpected_keys or not all(k.endswith(_TIED) for k in result.missing_keys):
+        return None
+    model.tie_weights()
+    return model
 
 
 def to_english(text: str, lang: str) -> str:
